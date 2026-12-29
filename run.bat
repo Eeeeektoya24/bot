@@ -10,6 +10,6 @@ if not exist ".venv" (
   python -m venv .venv
 )
 call .venv\Scripts\activate.bat
-pip install -q -r requirements.txt
+pip install --no-cache-dir -q -r requirements.txt
 python main.py
 pause
