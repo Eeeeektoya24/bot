@@ -1,4 +1,4 @@
-"""Staff hierarchy, interactive permissions grid, and staff audit logs."""
+"""Staff hierarchy, multi-creator DM management, interactive permissions grid, and audit logs."""
 
 from __future__ import annotations
 
@@ -6,14 +6,11 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import ACTIONS, BOT_NAME, OWNER_ID, RANKS
+from config import ACTIONS, BOT_NAME, OWNER_IDS, RANKS
 from database import db, utc_iso
 from utils import (
     esc,
-    format_duration_min,
-    format_hhmm,
     format_local_dt,
-    local_now,
     rank_badge,
     resolve_target,
     send_log,
@@ -24,52 +21,49 @@ from utils import (
 
 
 def build_staff_list_text() -> str:
-    now = local_now()
-    today_dow = now.weekday()
+    creators = db.get_creator_ids()
     rows = db.fetchall("SELECT * FROM staff ORDER BY rank DESC, user_id ASC")
     lines = [f"🛡 <b>{esc(BOT_NAME)} — ПЕРСОНАЛ</b>", "━━━━━━━━━━━━━━━━━━━━"]
-    if OWNER_ID:
-        active = "🟢" if db.get_active_duty(OWNER_ID) else "⚪"
-        lines.append(f"{active} {rank_badge(5)} — {user_link(OWNER_ID)} (<code>{OWNER_ID}</code>)")
 
-    if not rows:
+    for cid in creators:
+        lines.append(f"{rank_badge(5)} — {user_link(cid)} (<code>{cid}</code>)")
+
+    staff_rows = [r for r in rows if int(r["user_id"]) not in creators]
+    if not staff_rows:
         lines.append("\n<i>Сотрудники ещё не назначены. Используйте /setstaff.</i>")
     else:
-        for r in rows:
+        for r in staff_rows:
             uid = int(r["user_id"])
-            if uid == OWNER_ID:
-                continue
             rank = int(r["rank"])
-            active = "🟢" if db.get_active_duty(uid) else "⚪"
             title_part = f" • <i>{esc(r['title'])}</i>" if r["title"] else ""
-            shifts = db.fetchall(
-                "SELECT start_min, end_min FROM shifts WHERE user_id=? AND day_of_week=? ORDER BY start_min",
-                (uid, today_dow),
-            )
-            shift_txt = ""
-            if shifts:
-                joined = ", ".join(f"{format_hhmm(s['start_min'])}–{format_hhmm(s['end_min'])}" for s in shifts)
-                shift_txt = f"\n    📅 Сегодня: {joined}"
-            lines.append(
-                f"{active} {rank_badge(rank)} — {user_link(uid)} (<code>{uid}</code>){title_part}{shift_txt}"
-            )
+            lines.append(f"{rank_badge(rank)} — {user_link(uid)} (<code>{uid}</code>){title_part}")
 
-    lines.append("\n<i>🟢 — сейчас на дежурстве | ⚪ — не на смене</i>")
+    return "\n".join(lines)
+
+
+def build_creators_text() -> str:
+    creators = db.get_creator_ids()
+    lines = [
+        f"👑 <b>СОЗДАТЕЛИ {esc(BOT_NAME)} ({len(creators)})</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    for cid in creators:
+        tag = "<i>(.env)</i>" if cid in OWNER_IDS else "<i>(добавлен)</i>"
+        lines.append(f"• {user_link(cid)} — <code>{cid}</code> {tag}")
+    lines.append("\n<i>Добавить/снять Создателя можно только в ЛС с ботом:</i>")
+    lines.append("<code>/addcreator ID/@user</code> | <code>/delcreator ID/@user</code>")
     return "\n".join(lines)
 
 
 def build_permissions_view() -> tuple[str, InlineKeyboardMarkup]:
-    lines = [f"⚙️ <b>ПРАВА РАНГОВ {esc(BOT_NAME)}</b>", "Нажми на кнопку, чтобы переключить право:"]
+    lines = [f"⚙️ <b>ПРАВА РАНГОВ {esc(BOT_NAME)}</b>", "Нажми на кнопку, чтобы переключить право:", ""]
     rows: list[list[InlineKeyboardButton]] = []
-    # Header legend
-    lines.append("")
     for rank in range(1, 5):
         lines.append(f"<b>{rank}. {esc(RANKS[rank])}</b>")
         enabled_list = []
         for act in ACTIONS:
             r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
-            on = bool(r and r["enabled"])
-            if on:
+            if r and r["enabled"]:
                 enabled_list.append(act)
         lines.append("  " + (", ".join(f"<code>{a}</code>" for a in enabled_list) if enabled_list else "<i>нет прав</i>"))
 
@@ -78,12 +72,7 @@ def build_permissions_view() -> tuple[str, InlineKeyboardMarkup]:
         for rank in range(1, 5):
             r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
             icon = "✅" if r and r["enabled"] else "❌"
-            btn_row.append(
-                InlineKeyboardButton(
-                    f"Р{rank}:{icon}",
-                    callback_data=f"prm:{rank}:{act}",
-                )
-            )
+            btn_row.append(InlineKeyboardButton(f"Р{rank}:{icon}", callback_data=f"prm:{rank}:{act}"))
         rows.append([InlineKeyboardButton(f"• {act} — {desc[:28]}", callback_data="prm:noop")])
         rows.append(btn_row)
 
@@ -96,6 +85,93 @@ async def staff_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
     await update.message.reply_text(build_staff_list_text(), parse_mode=ParseMode.HTML)
+
+
+async def creators_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    track_update(update)
+    if not update.message:
+        return
+    if db.get_rank(update.effective_user.id) < 1:
+        return await update.message.reply_text("⛔ Только для персонала.")
+    await update.message.reply_text(build_creators_text(), parse_mode=ParseMode.HTML)
+
+
+async def addcreator_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Strictly DM-only command allowing an existing Creator to add another Creator."""
+    track_update(update)
+    actor = update.effective_user.id
+    if not db.is_creator(actor):
+        return await update.message.reply_text("⛔ Только Создатель может добавлять других создателей.")
+    if not update.effective_chat or update.effective_chat.type != "private":
+        return await update.message.reply_text("⛔ Добавлять создателей можно <b>только в ЛС с ботом</b>!", parse_mode=ParseMode.HTML)
+
+    target_id, target_name, _ = resolve_target(update, context.args or [])
+    if not target_id:
+        return await update.message.reply_text(
+            "Использование (только в ЛС):\n<code>/addcreator ID</code> или <code>/addcreator @username</code>",
+            parse_mode=ParseMode.HTML,
+        )
+
+    if not db.add_creator(target_id, actor):
+        return await update.message.reply_text(
+            f"ℹ️ {user_link(target_id, target_name)} уже является Создателем.",
+            parse_mode=ParseMode.HTML,
+        )
+
+    db.execute(
+        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'addcreator', 0, 5, 'Добавлен в ЛС', ?)",
+        (actor, target_id, utc_iso()),
+    )
+    await update.message.reply_text(
+        f"👑 {user_link(target_id, target_name)} (<code>{target_id}</code>) теперь <b>Создатель</b>!",
+        parse_mode=ParseMode.HTML,
+    )
+    await send_log(
+        context,
+        f"👑 <b>НОВЫЙ СОЗДАТЕЛЬ</b>\nКто добавил: {user_link(actor)}\nНовый создатель: {user_link(target_id, target_name)} (<code>{target_id}</code>)",
+    )
+    await try_dm(
+        context,
+        target_id,
+        f"👑 Тебе выдана роль <b>Создателя</b> в <b>{esc(BOT_NAME)}</b>!\nОткрой /panel для управления ботом.",
+    )
+
+
+async def delcreator_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Strictly DM-only command allowing an existing Creator to remove an added Creator."""
+    track_update(update)
+    actor = update.effective_user.id
+    if not db.is_creator(actor):
+        return await update.message.reply_text("⛔ Только Создатель может снимать других создателей.")
+    if not update.effective_chat or update.effective_chat.type != "private":
+        return await update.message.reply_text("⛔ Снимать создателей можно <b>только в ЛС с ботом</b>!", parse_mode=ParseMode.HTML)
+
+    target_id, target_name, _ = resolve_target(update, context.args or [])
+    if not target_id:
+        return await update.message.reply_text(
+            "Использование (только в ЛС):\n<code>/delcreator ID</code> или <code>/delcreator @username</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    if target_id == actor:
+        return await update.message.reply_text("⛔ Нельзя снять роль Создателя с самого себя.")
+
+    ok, err = db.remove_creator(target_id)
+    if not ok:
+        return await update.message.reply_text(f"⛔ {esc(err)}")
+
+    db.execute(
+        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'delcreator', 5, 0, 'Снят в ЛС', ?)",
+        (actor, target_id, utc_iso()),
+    )
+    await update.message.reply_text(
+        f"✅ Роль Создателя снята с {user_link(target_id, target_name)} (<code>{target_id}</code>).",
+        parse_mode=ParseMode.HTML,
+    )
+    await send_log(
+        context,
+        f"👑 <b>СНЯТИЕ СОЗДАТЕЛЯ</b>\nКто снял: {user_link(actor)}\nБывший создатель: {user_link(target_id, target_name)} (<code>{target_id}</code>)",
+    )
+    await try_dm(context, target_id, f"ℹ️ Твоя роль Создателя в <b>{esc(BOT_NAME)}</b> снята.")
 
 
 async def setstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -115,7 +191,7 @@ async def setstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if new_rank not in (1, 2, 3, 4):
             raise ValueError
     except ValueError:
-        return await update.message.reply_text("Ранг должен быть от 1 до 4.")
+        return await update.message.reply_text("Ранг должен быть от 1 до 4. Для ранга 5 используй /addcreator в ЛС.")
 
     title = " ".join(rem[1:]).strip()[:40] or None
     actor_rank = db.get_rank(actor)
@@ -227,8 +303,6 @@ async def delstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return await update.message.reply_text("⛔ Нельзя снять эту должность.")
     reason = " ".join(rem).strip()
     db.execute("DELETE FROM staff WHERE user_id=?", (target_id,))
-    db.execute("DELETE FROM shifts WHERE user_id=?", (target_id,))
-    db.end_duty(target_id)
     db.execute(
         "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'remove', ?, 0, ?, ?)",
         (actor, target_id, old_rank, reason, utc_iso()),
@@ -240,7 +314,7 @@ async def delstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def setperm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     track_update(update)
-    if not (OWNER_ID and update.effective_user.id == OWNER_ID):
+    if not db.is_creator(update.effective_user.id):
         return await update.message.reply_text("⛔ Только Создатель может менять права.")
     if len(context.args) != 3:
         return await update.message.reply_text(
@@ -268,7 +342,7 @@ async def setperm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def permissions_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     track_update(update)
-    if not (OWNER_ID and update.effective_user.id == OWNER_ID):
+    if not db.is_creator(update.effective_user.id):
         return await update.message.reply_text("⛔ Только Создатель.")
     text, markup = build_permissions_view()
     await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -307,17 +381,11 @@ async def staffinfo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tickets_done = db.fetchone(
         "SELECT COUNT(*) AS c FROM tickets WHERE replied_by=? OR claimed_by=?", (target_id, target_id)
     )["c"]
-    duty_min = db.fetchone(
-        "SELECT COALESCE(SUM(duration_min), 0) AS s FROM duty_sessions WHERE user_id=?", (target_id,)
-    )["s"]
-    active = db.get_active_duty(target_id)
 
     text = (
         f"👮 <b>KPI СОТРУДНИКА</b>\n"
         f"👤 {user_link(target_id, target_name)} (<code>{target_id}</code>)\n"
-        f"🎖 Роль: {rank_badge(rank)}\n"
-        f"📍 Смена: {'🟢 На дежурстве' if active else '⚪ Не на смене'}\n"
-        f"⏱ Всего на сменах: <b>{format_duration_min(int(duty_min))}</b>\n\n"
+        f"🎖 Роль: {rank_badge(rank)}\n\n"
         f"⚖️ Мод. действий: <b>{mod_total}</b>\n"
         f"  • Варны: {warns_given} | Муты: {mutes_given} | Баны: {bans_given}\n"
         f"📨 Тикетов обработано: <b>{tickets_done}</b>"

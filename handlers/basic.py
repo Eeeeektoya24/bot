@@ -9,9 +9,9 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import BOT_NAME, OWNER_ID, TIMEZONE_NAME
+from config import BOT_NAME, TIMEZONE_NAME
 from database import db
-from utils import esc, local_now, rank_badge, scheduled_staff_now, track_update, try_dm
+from utils import esc, local_now, rank_badge, track_update, try_dm
 
 
 def build_admin_panel_text(user_id: int) -> str:
@@ -20,8 +20,7 @@ def build_admin_panel_text(user_id: int) -> str:
     users_count = db.fetchone("SELECT COUNT(*) AS c FROM users WHERE is_bot=0")["c"]
     chats_count = db.fetchone("SELECT COUNT(*) AS c FROM chats")["c"]
     staff_count = len(db.list_staff_ids(min_rank=1))
-    on_duty_active = len(db.get_all_active_duty())
-    on_duty_sched = len(scheduled_staff_now(now))
+    creators_count = len(db.get_creator_ids())
     open_tickets = db.fetchone("SELECT COUNT(*) AS c FROM tickets WHERE status IN ('open', 'claimed')")["c"]
     msgs_today = db.fetchone("SELECT COUNT(*) AS c FROM message_events WHERE day_key=?", (today_key,))["c"]
     mods_today = db.fetchone("SELECT COUNT(*) AS c FROM mod_logs WHERE day_key=?", (today_key,))["c"]
@@ -37,7 +36,7 @@ def build_admin_panel_text(user_id: int) -> str:
         f"Часовой пояс: <code>{esc(TIMEZONE_NAME)}</code> ({now.strftime('%H:%M')})\n\n"
         f"👥 Пользователей в базе: <b>{users_count}</b> | Чатов: <b>{chats_count}</b>\n"
         f"💬 Сообщений сегодня: <b>{msgs_today}</b> | Мод. действий: <b>{mods_today}</b>\n"
-        f"👮 Персонал: <b>{staff_count}</b> | На смене: <b>{on_duty_active}</b> (по графику: {on_duty_sched})\n"
+        f"👮 Персонал: <b>{staff_count}</b> (Создателей: <b>{creators_count}</b>)\n"
         f"📨 Открытых тикетов: <b>{open_tickets}</b>\n\n"
         f"Служебный чат: {'✅ настроен' if staff_chat else '⚠️ не задан (/setstaffchat)'}\n"
         f"Лог-чат: {'✅ настроен' if log_chat else '⚠️ fallback → служебный (/setlogchat)'}"
@@ -49,28 +48,20 @@ def build_admin_panel_markup(user_id: int) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton("👥 Персонал", callback_data="pnl:staff"),
-            InlineKeyboardButton("📅 График смен", callback_data="pnl:schedule"),
-        ],
-        [
             InlineKeyboardButton("📊 Графики (PNG)", callback_data="pnl:graphs"),
-            InlineKeyboardButton("📨 Тикеты", callback_data="pnl:tickets"),
         ],
         [
+            InlineKeyboardButton("📨 Тикеты", callback_data="pnl:tickets"),
             InlineKeyboardButton("🛡️ Автомод / Чаты", callback_data="pnl:chats"),
+        ],
+        [
             InlineKeyboardButton("📋 Последние логи", callback_data="pnl:logs"),
         ],
     ]
-    if rank >= 1:
-        active = db.get_active_duty(user_id)
-        duty_btn = (
-            InlineKeyboardButton("🔴 Завершить смену", callback_data="pnl:duty_off")
-            if active
-            else InlineKeyboardButton("🟢 Выйти на смену", callback_data="pnl:duty_on")
-        )
-        rows.append([duty_btn])
     if rank == 5:
         rows.append([
             InlineKeyboardButton("⚙️ Права рангов", callback_data="pnl:perms"),
+            InlineKeyboardButton("👑 Создатели", callback_data="pnl:creators"),
         ])
     rows.append([InlineKeyboardButton("🔄 Обновить панель", callback_data="pnl:home")])
     return InlineKeyboardMarkup(rows)
@@ -85,13 +76,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     kb = [
         [
             InlineKeyboardButton("📊 Графики", callback_data="pnl:graphs"),
-            InlineKeyboardButton("📅 График смен", callback_data="pnl:schedule"),
-        ],
-        [
             InlineKeyboardButton("🌱 Ферма", callback_data="menu:farm"),
-            InlineKeyboardButton("🎮 Игры", callback_data="menu:games"),
         ],
         [
+            InlineKeyboardButton("🎮 Игры", callback_data="menu:games"),
             InlineKeyboardButton("📖 Все команды", callback_data="menu:help"),
         ],
     ]
@@ -100,13 +88,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await update.message.reply_text(
         f"🚀 <b>Добро пожаловать в {esc(BOT_NAME)}!</b>\n\n"
-        "Полноценный админ-бот для управления чатами, персоналом, сменами, "
+        "Полноценный админ-бот для управления чатами, персоналом, "
         "автомодерацией, тикетами и визуальными PNG-графиками.\n\n"
         f"Ваша роль: {rank_badge(rank)}\n"
         f"Ваш ID: <code>{user.id}</code>\n\n"
         "• /panel — интерактивная админ-панель (в ЛС)\n"
         "• /info — досье пользователя прямо админу в ЛС с кнопками\n"
-        "• /schedule и /onduty — график дежурств персонала\n"
         "• /graph — тёмные PNG-графики активности, модерации и KPI\n"
         "• /help — полный список команд",
         parse_mode=ParseMode.HTML,
@@ -141,20 +128,18 @@ def build_help_text() -> str:
         "• /note [реплай/ID] текст | /history [реплай/ID]\n\n"
         "<b>👥 Персонал и права:</b>\n"
         "• /panel — админ-панель с кнопками (в ЛС)\n"
-        "• /staff — состав, ранги и статус смены\n"
+        "• /staff — состав и ранги\n"
         "• /setstaff ID/@user РАНГ [титул] — назначить\n"
         "• /promote / /demote [реплай/ID]\n"
         "• /delstaff ID/@user — снять с должности\n"
         "• /permissions — интерактивная сетка прав (Создатель)\n"
         "• /setperm РАНГ ДЕЙСТВИЕ on/off | /stafflog\n\n"
-        "<b>📅 График дежурств (смены):</b>\n"
-        "• /schedule — недельный график + PNG-карта покрытия\n"
-        "• /addshift ID дн HH:MM HH:MM [роль] — добавить смену\n"
-        "• /delshift ID_СМЕНЫ — удалить смену\n"
-        "• /onduty — кто сейчас на смене и по графику\n"
-        "• /myshift — мои смены | /dutyon | /dutyoff\n\n"
+        "<b>👑 Создатели (добавление/снятие — только в ЛС бота!):</b>\n"
+        "• /creators — список всех Создателей\n"
+        "• /addcreator ID/@user — добавить Создателя (только в ЛС)\n"
+        "• /delcreator ID/@user — снять добавленного Создателя (только в ЛС)\n\n"
         "<b>📊 Аналитика и графики (PNG):</b>\n"
-        "• /graph [activity|mods|staff|schedule|economy] [дни]\n"
+        "• /graph [activity|mods|staff|economy] [дни]\n"
         "• /stats [дни] | /top | /chatinfo | /myreport\n\n"
         "<b>🤖 Автомод и настройки чата:</b>\n"
         "• /automod — кнопки включения антифлуда/ссылок/капса/слов\n"
@@ -224,12 +209,12 @@ async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Owner-only broadcast to registered chats and staff with confirmation preview."""
+    """Creator-only broadcast to registered chats and staff with confirmation preview."""
     track_update(update)
     user = update.effective_user
     if not user or not update.message:
         return
-    if not (OWNER_ID and user.id == OWNER_ID):
+    if not db.is_creator(user.id):
         await update.message.reply_text("⛔ Только Создатель может делать рассылку.")
         return
     raw = update.message.text.partition(" ")[2].strip()

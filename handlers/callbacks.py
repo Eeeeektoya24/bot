@@ -6,7 +6,6 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import OWNER_ID
 from database import db, utc_iso
 from handlers.automod import build_automod_view
 from handlers.basic import (
@@ -25,8 +24,7 @@ from handlers.farm import (
 )
 from handlers.games import ACTIVE_QUIZZES, QUIZ_QUESTIONS
 from handlers.moderation import apply_warn, build_history_text
-from handlers.schedule import build_onduty_text, build_schedule_text, schedule_markup
-from handlers.staff import build_permissions_view, build_staff_list_text
+from handlers.staff import build_creators_text, build_permissions_view, build_staff_list_text
 from handlers.stats import graphs_menu_markup, send_chart_by_kind
 from handlers.tickets import build_ticket_text, build_tickets_list_text, ticket_markup
 from utils import (
@@ -95,7 +93,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # Admin Panel
     # ------------------
     if data.startswith("pnl:"):
-        if db.get_rank(uid) < 1 and data not in ("pnl:graphs", "pnl:schedule"):
+        if db.get_rank(uid) < 1 and data != "pnl:graphs":
             return await query.answer("⛔ Только для персонала.", show_alert=True)
         action = data.split(":", 1)[1]
         if action == "home":
@@ -108,9 +106,15 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 build_staff_list_text(),
                 InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Назад", callback_data="pnl:home")]]),
             )
-        if action == "schedule":
+        if action == "creators":
+            if not db.is_creator(uid):
+                return await query.answer("⛔ Только Создатель.", show_alert=True)
             await query.answer()
-            return await _safe_edit(query, build_schedule_text(), schedule_markup())
+            return await _safe_edit(
+                query,
+                build_creators_text(),
+                InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Назад", callback_data="pnl:home")]]),
+            )
         if action == "graphs":
             await query.answer()
             return await _safe_edit(
@@ -158,45 +162,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 query, txt, InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Назад", callback_data="pnl:home")]])
             )
         if action == "perms":
-            if not (OWNER_ID and uid == OWNER_ID):
+            if not db.is_creator(uid):
                 return await query.answer("⛔ Только Создатель.", show_alert=True)
             await query.answer()
             text, markup = build_permissions_view()
             return await _safe_edit(query, text, markup)
-        if action == "duty_on":
-            ok = db.start_duty(uid)
-            await query.answer("🟢 Смена начата!" if ok else "Ты уже на смене!", show_alert=True)
-            if ok:
-                await send_log(context, f"🟢 {user_link(uid)} <b>вышел(ла) на смену</b>.")
-            return await _safe_edit(query, build_admin_panel_text(uid), build_admin_panel_markup(uid))
-        if action == "duty_off":
-            mins = db.end_duty(uid)
-            await query.answer(
-                f"🔴 Смена завершена ({format_duration_min(mins)})" if mins else "Ты не на смене.",
-                show_alert=True,
-            )
-            if mins:
-                await send_log(context, f"🔴 {user_link(uid)} <b>завершил(а) смену</b> ({format_duration_min(mins)}).")
-            return await _safe_edit(query, build_admin_panel_text(uid), build_admin_panel_markup(uid))
 
     # ------------------
-    # Schedule extra button
-    # ------------------
-    if data == "sch:onduty":
-        await query.answer()
-        return await _safe_edit(
-            query,
-            build_onduty_text(),
-            InlineKeyboardMarkup([[InlineKeyboardButton("◀️ К графику", callback_data="pnl:schedule")]]),
-        )
-
-    # ------------------
-    # Permissions Grid (Owner)
+    # Permissions Grid (Creators)
     # ------------------
     if data.startswith("prm:"):
         if data == "prm:noop":
             return await query.answer()
-        if not (OWNER_ID and uid == OWNER_ID):
+        if not db.is_creator(uid):
             return await query.answer("⛔ Только Создатель.", show_alert=True)
         _, rank_s, act = data.split(":", 2)
         rank = int(rank_s)
@@ -213,7 +191,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if data.startswith("grp:"):
         parts = data.split(":")
         kind = parts[1]
-        if kind not in ("economy", "schedule") and not db.is_allowed(uid, "stats") and db.get_rank(uid) < 1:
+        if kind != "economy" and not db.is_allowed(uid, "stats") and db.get_rank(uid) < 1:
             return await query.answer("⛔ Нет доступа к графикам.", show_alert=True)
         days = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 14
         cid = int(parts[3]) if len(parts) >= 4 and parts[3].lstrip("-").isdigit() and int(parts[3]) != 0 else None
@@ -345,7 +323,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # Broadcast confirmation (Owner)
     # ------------------
     if data.startswith("bc:"):
-        if not (OWNER_ID and uid == OWNER_ID):
+        if not db.is_creator(uid):
             return await query.answer("⛔ Только Создатель.", show_alert=True)
         scope = data.split(":", 1)[1]
         if scope == "cancel":

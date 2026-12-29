@@ -1,4 +1,4 @@
-"""Configuration and constants for VECTRA BOT."""
+"""Configuration and constants for Vectrabot-2.0."""
 
 from __future__ import annotations
 
@@ -15,7 +15,27 @@ load_dotenv()
 
 BOT_NAME = os.getenv("BOT_NAME", "VECTRA BOT")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-OWNER_ID = int(os.getenv("OWNER_ID", "8912727930") or "0")
+
+
+def _parse_owner_ids() -> tuple[int, ...]:
+    raw_multi = os.getenv("OWNER_IDS", "").strip()
+    raw_single = os.getenv("OWNER_ID", "").strip()
+    ids: list[int] = []
+    for source in (raw_multi, raw_single):
+        for part in source.replace(";", ",").split(","):
+            token = part.strip()
+            if token.isdigit():
+                val = int(token)
+                if val > 0 and val not in ids:
+                    ids.append(val)
+    if not ids:
+        ids = [8587954062, 8912727930]
+    return tuple(ids)
+
+
+OWNER_IDS: tuple[int, ...] = _parse_owner_ids()
+OWNER_ID: int = OWNER_IDS[0] if OWNER_IDS else 0
+
 DB_PATH = os.getenv("DB_PATH", "vectra.db")
 TIMEZONE_NAME = os.getenv("TIMEZONE", "Asia/Almaty")
 
@@ -28,7 +48,6 @@ except Exception:
 DEFAULT_WARN_LIMIT = int(os.getenv("WARN_LIMIT", "3"))
 DEFAULT_WARN_ACTION = os.getenv("WARN_ACTION", "mute")  # mute | kick | ban
 DEFAULT_WARN_MUTE_MINUTES = int(os.getenv("WARN_MUTE_MINUTES", "1440"))
-SHIFT_REMINDER_MINUTES = int(os.getenv("SHIFT_REMINDER_MINUTES", "10"))
 
 # ==========================
 # STAFF RANKS & PERMISSIONS
@@ -58,7 +77,6 @@ ACTIONS: dict[str, str] = {
     "tickets": "Тикеты (поддержка/жалобы/идеи)",
     "notes": "Заметки по пользователям",
     "stats": "Статистика и PNG-графики",
-    "schedule": "Управление графиком смен",
     "purge": "Очистка сообщений / чат-локи",
     "automod": "Настройки автомодерации",
     "promote": "Назначение и повышение персонала",
@@ -68,31 +86,12 @@ ACTIONS: dict[str, str] = {
 
 DEFAULT_RANK_PERMS: dict[int, set[str]] = {
     1: {"punish", "info", "tickets", "notes", "stats"},
-    2: {"punish", "info", "tickets", "notes", "stats", "purge", "schedule"},
+    2: {"punish", "info", "tickets", "notes", "stats", "purge"},
     3: {
         "punish", "info", "tickets", "notes", "stats",
-        "purge", "schedule", "automod", "promote", "demote",
+        "purge", "automod", "promote", "demote",
     },
     4: set(ACTIONS.keys()),
-}
-
-# ==========================
-# DAYS OF WEEK
-# ==========================
-
-WEEKDAYS_SHORT: list[str] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-WEEKDAYS_FULL: list[str] = [
-    "Понедельник", "Вторник", "Среда", "Четверг",
-    "Пятница", "Суббота", "Воскресенье",
-]
-DAY_ALIASES: dict[str, int] = {
-    "пн": 0, "пон": 0, "понедельник": 0, "mon": 0, "1": 0,
-    "вт": 1, "вто": 1, "вторник": 1, "tue": 1, "2": 1,
-    "ср": 2, "сре": 2, "среда": 2, "wed": 2, "3": 2,
-    "чт": 3, "чет": 3, "четверг": 3, "thu": 3, "4": 3,
-    "пт": 4, "пят": 4, "пятница": 4, "fri": 4, "5": 4,
-    "сб": 5, "суб": 5, "суббота": 5, "sat": 5, "6": 5,
-    "вс": 6, "вос": 6, "воскресенье": 6, "sun": 6, "7": 6,
 }
 
 # ==========================

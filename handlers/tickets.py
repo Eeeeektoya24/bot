@@ -6,7 +6,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import BOT_NAME, OWNER_ID
+from config import BOT_NAME
 from database import db, utc_iso
 from utils import esc, format_local_dt, is_group_chat, track_update, try_dm, user_link
 
@@ -51,7 +51,7 @@ def build_ticket_text(row) -> str:
 
 async def setstaffchat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     track_update(update)
-    if not (OWNER_ID and update.effective_user.id == OWNER_ID):
+    if not db.is_creator(update.effective_user.id):
         return await update.message.reply_text("⛔ Только Создатель.")
     db.set_setting("staff_chat", str(update.effective_chat.id))
     await update.message.reply_text(
@@ -62,7 +62,7 @@ async def setstaffchat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 async def setlogchat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     track_update(update)
-    if not (OWNER_ID and update.effective_user.id == OWNER_ID):
+    if not db.is_creator(update.effective_user.id):
         return await update.message.reply_text("⛔ Только Создатель.")
     db.set_setting("log_chat", str(update.effective_chat.id))
     await update.message.reply_text(
@@ -109,10 +109,8 @@ async def _create_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE, kin
         except Exception:
             pass
 
-    # Also notify on-duty staff (or owner) directly in DM!
-    notify_ids = {int(r["user_id"]) for r in db.get_all_active_duty()}
-    if not sent_somewhere and OWNER_ID:
-        notify_ids.add(OWNER_ID)
+    # Also notify Creators directly in DM
+    notify_ids = set(db.get_creator_ids())
     for uid in notify_ids:
         if uid != user.id:
             if await try_dm(context, uid, card, reply_markup=kb):

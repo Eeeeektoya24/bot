@@ -10,7 +10,7 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
-from config import BOT_NAME, TIMEZONE_NAME, WEEKDAYS_SHORT
+from config import BOT_NAME, TIMEZONE_NAME
 from database import db
 from utils import local_now
 
@@ -354,7 +354,7 @@ def render_moderation_chart(days: int = 14, chat_id: int | None = None) -> io.By
 
 
 def render_staff_kpi_chart() -> io.BytesIO:
-    """Horizontal bar comparison of staff KPI: mod actions, tickets, duty hours."""
+    """Horizontal bar comparison of staff KPI: mod actions & tickets handled."""
     staff_ids = db.list_staff_ids(min_rank=1)
     entries = []
     for uid in staff_ids[:15]:
@@ -364,12 +364,11 @@ def render_staff_kpi_chart() -> io.BytesIO:
         tickets_done = int(
             db.fetchone("SELECT COUNT(*) AS c FROM tickets WHERE replied_by=? OR claimed_by=?", (uid, uid))["c"]
         )
-        dmin = int(db.fetchone("SELECT COALESCE(SUM(duration_min), 0) AS s FROM duty_sessions WHERE user_id=?", (uid,))["s"])
-        entries.append((f"{u_name} [{rank}]", mod_acts, tickets_done, round(dmin / 60.0, 1)))
+        entries.append((f"{u_name} [{rank}]", mod_acts, tickets_done))
 
     W = 1000
-    row_h = 56
-    H = max(400, 140 + row_h * max(len(entries), 1))
+    row_h = 48
+    H = max(380, 140 + row_h * max(len(entries), 1))
     img, draw = _canvas(W, H)
     f_title = _font(19, bold=True)
     f_sm = _font(12)
@@ -378,9 +377,9 @@ def render_staff_kpi_chart() -> io.BytesIO:
     _text(draw, W / 2, 28, f"{BOT_NAME} — KPI и активность персонала", f_title, TEXT_COLOR, anchor="mm")
     _draw_legend_row(
         draw,
-        240,
+        340,
         54,
-        [("Модерация", ACCENT_AMBER), ("Тикеты", ACCENT_BLUE), ("Часы смен", ACCENT_GREEN)],
+        [("Модерация", ACCENT_AMBER), ("Тикеты", ACCENT_BLUE)],
         f_sm,
     )
 
@@ -391,95 +390,19 @@ def render_staff_kpi_chart() -> io.BytesIO:
         _text(draw, (px0 + px1) / 2, (py0 + py1) / 2, "Список персонала пуст.\nНазначь сотрудников через /setstaff", f_sm, MUTED_COLOR, anchor="mm")
         return _finalize(img, W, H)
 
-    vmax = max(max(a, b, c) for _, a, b, c in entries)
+    vmax = max(max(a, b) for _, a, b in entries)
     vmax = max(vmax * 1.18, 4.0)
     bar_area_w = px1 - px0 - 52
-    bh = 11
+    bh = 13
 
-    for i, (label, mod_a, tkt, hrs) in enumerate(entries):
-        cy = py0 + 28 + i * row_h + row_h / 2 - 14
+    for i, (label, mod_a, tkt) in enumerate(entries):
+        cy = py0 + 26 + i * row_h + row_h / 2 - 14
         _text(draw, px0 - 12, cy, label, f_sm, TEXT_COLOR, anchor="rm")
-        for off, val, col in ((-13, mod_a, ACCENT_AMBER), (0, tkt, ACCENT_BLUE), (13, hrs, ACCENT_GREEN)):
+        for off, val, col in ((-8, mod_a, ACCENT_AMBER), (8, tkt, ACCENT_BLUE)):
             bw = bar_area_w * (val / vmax)
             if bw > 2:
                 _rect(draw, (px0 + 8, cy + off - bh / 2, px0 + 8 + bw, cy + off + bh / 2), fill=col, radius=3)
             _text(draw, px0 + 14 + bw, cy + off, str(val), f_val, MUTED_COLOR, anchor="lm")
-
-    return _finalize(img, W, H)
-
-
-def render_schedule_chart() -> io.BytesIO:
-    """7-day x 24-hour duty coverage heatmap with dark slate palette and current-time marker."""
-    matrix = [[0] * 24 for _ in range(7)]
-    for sh in db.fetchall("SELECT day_of_week, start_min, end_min FROM shifts"):
-        day = int(sh["day_of_week"]) % 7
-        start, end = int(sh["start_min"]), int(sh["end_min"])
-        if start < end:
-            for hour in range(24):
-                if start < (hour + 1) * 60 and end > hour * 60:
-                    matrix[day][hour] += 1
-        elif start > end:
-            next_day = (day + 1) % 7
-            for hour in range(24):
-                if start < (hour + 1) * 60 and 1440 > hour * 60:
-                    matrix[day][hour] += 1
-                if 0 < (hour + 1) * 60 and end > hour * 60:
-                    matrix[next_day][hour] += 1
-
-    now = local_now()
-    W, H = 1120, 440
-    img, draw = _canvas(W, H)
-    f_title = _font(17, bold=True)
-    f_day = _font(13, bold=True)
-    f_sm = _font(11)
-    f_num = _font(12, bold=True)
-
-    _text(
-        draw, W / 2, 26,
-        f"{BOT_NAME} — График покрытия дежурствами ({TIMEZONE_NAME}) | Красный круг = сейчас ({WEEKDAYS_SHORT[now.weekday()]} {now.strftime('%H:%M')})",
-        f_title, TEXT_COLOR, anchor="mm",
-    )
-
-    gx0, gy0, gx1, gy1 = 62, 58, W - 98, H - 56
-    cw = (gx1 - gx0) / 24
-    ch = (gy1 - gy0) / 7
-    stops = ["#1e293b", "#0f766e", "#0284c7", "#38bdf8", "#a78bfa"]
-    vmax = max(max(row) for row in matrix)
-    vmax = max(vmax, 3)
-
-    for d in range(7):
-        _text(draw, gx0 - 12, gy0 + d * ch + ch / 2, WEEKDAYS_SHORT[d], f_day, TEXT_COLOR, anchor="rm")
-        for h in range(24):
-            val = matrix[d][h]
-            col = _lerp_color(stops, val / vmax)
-            x0, y0 = gx0 + h * cw + 1.2, gy0 + d * ch + 1.2
-            x1, y1 = gx0 + (h + 1) * cw - 1.2, gy0 + (d + 1) * ch - 1.2
-            _rect(draw, (x0, y0, x1, y1), fill=col, radius=3)
-            if val > 0:
-                fg = "#0f172a" if val >= vmax * 0.72 else "#f8fafc"
-                _text(draw, (x0 + x1) / 2, (y0 + y1) / 2, str(val), f_num, fg, anchor="mm")
-
-    for h in range(24):
-        _text(draw, gx0 + h * cw + cw / 2, gy1 + 16, f"{h:02d}", f_sm, MUTED_COLOR, anchor="mm")
-    _text(draw, (gx0 + gx1) / 2, H - 16, "Час суток", f_sm, MUTED_COLOR, anchor="mm")
-
-    # Current time red ring
-    ncx = gx0 + now.hour * cw + cw / 2
-    ncy = gy0 + now.weekday() * ch + ch / 2
-    rr = min(cw, ch) * 0.38
-    draw.ellipse(((ncx - rr) * SCALE, (ncy - rr) * SCALE, (ncx + rr) * SCALE, (ncy + rr) * SCALE), outline=ACCENT_RED, width=int(3 * SCALE))
-
-    # Colorbar legend (continuous pixel-by-pixel gradient)
-    cbx0, cbx1 = W - 76, W - 56
-    total_px = int((gy1 - gy0) * SCALE)
-    for py_off in range(total_px + 1):
-        t = 1.0 - py_off / max(total_px, 1)
-        yy = gy0 * SCALE + py_off
-        draw.line(((cbx0 * SCALE, yy), (cbx1 * SCALE, yy)), fill=_lerp_color(stops, t), width=1)
-    _rect(draw, (cbx0, gy0, cbx1, gy1), outline=GRID_COLOR, width=1)
-    for tick in range(vmax + 1):
-        ty = gy1 - (gy1 - gy0) * (tick / vmax)
-        _text(draw, cbx1 + 8, ty, str(tick), f_sm, MUTED_COLOR, anchor="lm")
 
     return _finalize(img, W, H)
 

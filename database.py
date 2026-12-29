@@ -16,7 +16,7 @@ from config import (
     DEFAULT_WARN_ACTION,
     DEFAULT_WARN_LIMIT,
     DEFAULT_WARN_MUTE_MINUTES,
-    OWNER_ID,
+    OWNER_IDS,
 )
 
 _LOCK = threading.RLock()
@@ -116,6 +116,12 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_msg_user ON message_events(user_id, day_key);
                 CREATE INDEX IF NOT EXISTS idx_msg_chat ON message_events(chat_id, day_key);
 
+                CREATE TABLE IF NOT EXISTS creators (
+                    user_id INTEGER PRIMARY KEY,
+                    added_by INTEGER NOT NULL,
+                    added_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS staff (
                     user_id INTEGER PRIMARY KEY,
                     rank INTEGER NOT NULL,
@@ -176,33 +182,6 @@ class Database:
                     created_at TEXT NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS shifts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    day_of_week INTEGER NOT NULL,
-                    start_min INTEGER NOT NULL,
-                    end_min INTEGER NOT NULL,
-                    role_note TEXT NOT NULL DEFAULT 'Дежурство',
-                    created_by INTEGER NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_shift_day ON shifts(day_of_week, start_min);
-
-                CREATE TABLE IF NOT EXISTS duty_sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    started_at TEXT NOT NULL,
-                    ended_at TEXT,
-                    duration_min INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_duty_user ON duty_sessions(user_id, ended_at);
-
-                CREATE TABLE IF NOT EXISTS shift_reminders (
-                    shift_id INTEGER NOT NULL,
-                    date_key TEXT NOT NULL,
-                    PRIMARY KEY(shift_id, date_key)
-                );
-
                 CREATE TABLE IF NOT EXISTS tickets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     kind TEXT NOT NULL,
@@ -258,6 +237,7 @@ class Database:
 
     def _seed_default_permissions(self) -> None:
         with _LOCK:
+            self.conn.execute("DELETE FROM permissions WHERE action='schedule'")
             for rank in range(1, 5):
                 allowed_set = DEFAULT_RANK_PERMS.get(rank, set())
                 for action in ACTIONS:
@@ -385,11 +365,44 @@ class Database:
         return name
 
     # ----------------------
-    # Staff & Permissions
+    # Creators, Staff & Permissions
     # ----------------------
 
+    def get_creator_ids(self) -> list[int]:
+        ids: list[int] = list(OWNER_IDS)
+        for row in self.fetchall("SELECT user_id FROM creators ORDER BY added_at ASC"):
+            uid = int(row["user_id"])
+            if uid not in ids:
+                ids.append(uid)
+        return ids
+
+    def is_creator(self, user_id: int) -> bool:
+        if user_id in OWNER_IDS:
+            return True
+        row = self.fetchone("SELECT 1 FROM creators WHERE user_id=?", (user_id,))
+        return bool(row)
+
+    def add_creator(self, user_id: int, added_by: int) -> bool:
+        if self.is_creator(user_id):
+            return False
+        self.execute(
+            "INSERT OR IGNORE INTO creators(user_id, added_by, added_at) VALUES (?, ?, ?)",
+            (user_id, added_by, utc_iso()),
+        )
+        self.execute("DELETE FROM staff WHERE user_id=?", (user_id,))
+        return True
+
+    def remove_creator(self, user_id: int) -> tuple[bool, str]:
+        if user_id in OWNER_IDS:
+            return False, "Это постоянный Создатель из .env (OWNER_IDS). Убрать можно только в .env."
+        row = self.fetchone("SELECT 1 FROM creators WHERE user_id=?", (user_id,))
+        if not row:
+            return False, "Этот пользователь не найден среди добавленных создателей."
+        self.execute("DELETE FROM creators WHERE user_id=?", (user_id,))
+        return True, "ok"
+
     def get_rank(self, user_id: int) -> int:
-        if OWNER_ID and user_id == OWNER_ID:
+        if self.is_creator(user_id):
             return 5
         row = self.fetchone("SELECT rank FROM staff WHERE user_id=?", (user_id,))
         return int(row["rank"]) if row else 0
@@ -408,8 +421,8 @@ class Database:
 
     def list_staff_ids(self, min_rank: int = 1) -> list[int]:
         ids: set[int] = set()
-        if OWNER_ID and 5 >= min_rank:
-            ids.add(OWNER_ID)
+        if 5 >= min_rank:
+            ids.update(self.get_creator_ids())
         for row in self.fetchall("SELECT user_id FROM staff WHERE rank>=?", (min_rank,)):
             ids.add(int(row["user_id"]))
         return sorted(ids)
@@ -437,43 +450,6 @@ class Database:
             (chat_id, target_id, admin_id, action, duration_min, reason, utc_iso(), dt.strftime("%Y-%m-%d")),
         )
         return int(cur.lastrowid)
-
-    # ----------------------
-    # Duty Sessions
-    # ----------------------
-
-    def get_active_duty(self, user_id: int) -> sqlite3.Row | None:
-        return self.fetchone(
-            "SELECT * FROM duty_sessions WHERE user_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
-            (user_id,),
-        )
-
-    def get_all_active_duty(self) -> list[sqlite3.Row]:
-        return self.fetchall(
-            "SELECT * FROM duty_sessions WHERE ended_at IS NULL ORDER BY started_at ASC"
-        )
-
-    def start_duty(self, user_id: int) -> bool:
-        if self.get_active_duty(user_id):
-            return False
-        self.execute(
-            "INSERT INTO duty_sessions(user_id, started_at) VALUES (?, ?)",
-            (user_id, utc_iso()),
-        )
-        return True
-
-    def end_duty(self, user_id: int) -> int | None:
-        row = self.get_active_duty(user_id)
-        if not row:
-            return None
-        started = datetime.fromisoformat(row["started_at"])
-        now = utc_now()
-        minutes = max(1, int((now - started).total_seconds() // 60))
-        self.execute(
-            "UPDATE duty_sessions SET ended_at=?, duration_min=? WHERE id=?",
-            (utc_iso(now), minutes, row["id"]),
-        )
-        return minutes
 
     # ----------------------
     # Farm helpers
@@ -540,7 +516,7 @@ class Database:
         return new_level, leveled_up
 
     # ----------------------
-    # Cleanup / Stats
+    # Stats
     # ----------------------
 
     def get_user_message_counts(self, user_id: int, local_dt: datetime) -> tuple[int, int, int]:

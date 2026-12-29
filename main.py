@@ -1,8 +1,7 @@
-"""VECTRA BOT — Admin, Moderation, Duty Schedule, Tickets, Charts & Community Bot."""
+"""Vectrabot-2.0 — Admin, Moderation, Tickets, Charts & Community Bot."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from telegram import BotCommand, Update
@@ -15,7 +14,7 @@ from telegram.ext import (
     filters,
 )
 
-from config import BOT_NAME, BOT_TOKEN, OWNER_ID, TIMEZONE_NAME
+from config import BOT_NAME, BOT_TOKEN, OWNER_IDS, TIMEZONE_NAME
 from handlers.automod import (
     addword_cmd,
     automod_cmd,
@@ -63,17 +62,10 @@ from handlers.moderation import (
     warn_cmd,
     warns_cmd,
 )
-from handlers.schedule import (
-    addshift,
-    check_shift_reminders,
-    delshift,
-    dutyoff,
-    dutyon,
-    myshift,
-    onduty,
-    schedule_cmd,
-)
 from handlers.staff import (
+    addcreator_cmd,
+    creators_cmd,
+    delcreator_cmd,
     delstaff,
     demote,
     permissions_cmd,
@@ -101,33 +93,18 @@ logging.basicConfig(
 )
 logger = logging.getLogger("vectra")
 
-_reminder_task: asyncio.Task | None = None
-
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.exception("Unhandled error while handling update %s", update, exc_info=context.error)
 
 
-async def _reminder_loop(app: Application) -> None:
-    while True:
-        try:
-            await check_shift_reminders(app.bot)
-        except Exception:
-            logger.exception("Shift reminder loop error")
-        await asyncio.sleep(60)
-
-
 async def post_init(app: Application) -> None:
-    global _reminder_task
     commands = [
         BotCommand("start", "Главное меню"),
         BotCommand("panel", "Админ-панель (в ЛС)"),
         BotCommand("info", "Досье пользователя в ЛС"),
         BotCommand("staff", "Состав персонала"),
-        BotCommand("schedule", "График дежурств"),
-        BotCommand("onduty", "Кто сейчас на смене"),
-        BotCommand("dutyon", "Выйти на смену"),
-        BotCommand("dutyoff", "Завершить смену"),
+        BotCommand("creators", "Список создателей"),
         BotCommand("graph", "PNG-графики статистики"),
         BotCommand("stats", "Сводка статистики"),
         BotCommand("tickets", "Активные тикеты"),
@@ -142,18 +119,7 @@ async def post_init(app: Application) -> None:
     except Exception:
         logger.warning("Could not register bot commands menu")
 
-    _reminder_task = asyncio.create_task(_reminder_loop(app))
-    logger.info("%s initialized (owner=%s, tz=%s)", BOT_NAME, OWNER_ID, TIMEZONE_NAME)
-
-
-async def post_shutdown(app: Application) -> None:
-    global _reminder_task
-    if _reminder_task and not _reminder_task.done():
-        _reminder_task.cancel()
-        try:
-            await _reminder_task
-        except asyncio.CancelledError:
-            pass
+    logger.info("%s initialized (owners=%s, tz=%s)", BOT_NAME, OWNER_IDS, TIMEZONE_NAME)
 
 
 def build_application(token: str) -> Application:
@@ -161,7 +127,6 @@ def build_application(token: str) -> Application:
         Application.builder()
         .token(token)
         .post_init(post_init)
-        .post_shutdown(post_shutdown)
         .build()
     )
 
@@ -173,6 +138,11 @@ def build_application(token: str) -> Application:
         "ping": ping,
         "panel": panel,
         "broadcast": broadcast,
+        # Creators (add/del strictly DM-only)
+        "creators": creators_cmd,
+        "addcreator": addcreator_cmd,
+        "setowner": addcreator_cmd,
+        "delcreator": delcreator_cmd,
         # Staff & permissions
         "staff": staff_cmd,
         "setstaff": setstaff,
@@ -183,14 +153,6 @@ def build_application(token: str) -> Application:
         "permissions": permissions_cmd,
         "stafflog": stafflog,
         "staffinfo": staffinfo,
-        # Schedule / shifts
-        "schedule": schedule_cmd,
-        "addshift": addshift,
-        "delshift": delshift,
-        "myshift": myshift,
-        "onduty": onduty,
-        "dutyon": dutyon,
-        "dutyoff": dutyoff,
         # Moderation & DM info
         "info": info_cmd,
         "warn": warn_cmd,
@@ -278,7 +240,7 @@ def main() -> None:
         raise SystemExit(1)
 
     app = build_application(BOT_TOKEN)
-    print(f"🚀 {BOT_NAME} запущен! (часовой пояс: {TIMEZONE_NAME})")
+    print(f"🚀 {BOT_NAME} запущен! (часовой пояс: {TIMEZONE_NAME}, создатели: {OWNER_IDS})")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 

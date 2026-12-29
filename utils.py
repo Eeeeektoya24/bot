@@ -10,7 +10,7 @@ from telegram import ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import BOT_NAME, DAY_ALIASES, DEFAULT_WARN_LIMIT, RANK_EMOJIS, RANKS, TZ
+from config import BOT_NAME, DEFAULT_WARN_LIMIT, RANK_EMOJIS, RANKS, TZ
 from database import db, utc_now
 
 
@@ -94,51 +94,6 @@ def parse_duration_minutes(token: str) -> int | None:
         return None
     if 1 <= mins <= 525600:
         return mins
-    return None
-
-
-def parse_time_hhmm(value: str) -> int | None:
-    """Convert 'HH:MM' into minutes since midnight (0..1439)."""
-    m = re.match(r"^(\d{1,2}):(\d{2})$", value.strip())
-    if not m:
-        return None
-    h, mn = int(m.group(1)), int(m.group(2))
-    if not (0 <= h <= 23 and 0 <= mn <= 59):
-        return None
-    return h * 60 + mn
-
-
-def format_hhmm(minutes_from_midnight: int) -> str:
-    minutes_from_midnight %= 1440
-    return f"{minutes_from_midnight // 60:02d}:{minutes_from_midnight % 60:02d}"
-
-
-def parse_day(token: str) -> list[int] | None:
-    low = token.strip().lower()
-    if low in ("ежедневно", "каждый", "все", "all", "daily"):
-        return [0, 1, 2, 3, 4, 5, 6]
-    if low in ("будни", "weekdays"):
-        return [0, 1, 2, 3, 4]
-    if low in ("выходные", "weekend"):
-        return [5, 6]
-    if "-" in low:
-        parts = low.split("-", 1)
-        if parts[0] in DAY_ALIASES and parts[1] in DAY_ALIASES:
-            a, b = DAY_ALIASES[parts[0]], DAY_ALIASES[parts[1]]
-            if a <= b:
-                return list(range(a, b + 1))
-            return list(range(a, 7)) + list(range(0, b + 1))
-    if "," in low:
-        days: list[int] = []
-        for p in low.split(","):
-            if p.strip() not in DAY_ALIASES:
-                return None
-            d = DAY_ALIASES[p.strip()]
-            if d not in days:
-                days.append(d)
-        return days
-    if low in DAY_ALIASES:
-        return [DAY_ALIASES[low]]
     return None
 
 
@@ -281,25 +236,6 @@ async def dm_open_bot_markup(context: ContextTypes.DEFAULT_TYPE, start_param: st
     return None
 
 
-def scheduled_staff_now(dt: datetime | None = None) -> list[dict]:
-    """Return shifts covering the given local datetime."""
-    now = dt or local_now()
-    day = now.weekday()
-    cur_min = now.hour * 60 + now.minute
-    prev_day = (day - 1) % 7
-    rows = db.fetchall(
-        """
-        SELECT * FROM shifts
-        WHERE (day_of_week=? AND start_min<=end_min AND start_min<=? AND ?<end_min)
-           OR (day_of_week=? AND start_min>end_min AND start_min<=?)
-           OR (day_of_week=? AND start_min>end_min AND ?<end_min)
-        ORDER BY start_min ASC
-        """,
-        (day, cur_min, cur_min, day, cur_min, prev_day, cur_min),
-    )
-    return [dict(r) for r in rows]
-
-
 def build_info_card(target_id: int, chat_id: int = 0) -> str:
     """Build a rich HTML dossier card for /info (sent to admin DM)."""
     user_row = db.fetchone("SELECT * FROM users WHERE user_id=?", (target_id,))
@@ -365,7 +301,6 @@ def build_info_card(target_id: int, chat_id: int = 0) -> str:
             )
 
     if rank >= 1:
-        active_duty = db.get_active_duty(target_id)
         staff_actions = db.fetchone(
             "SELECT COUNT(*) AS c FROM mod_logs WHERE admin_id=?", (target_id,)
         )["c"]
@@ -373,15 +308,9 @@ def build_info_card(target_id: int, chat_id: int = 0) -> str:
             "SELECT COUNT(*) AS c FROM tickets WHERE replied_by=? OR claimed_by=?",
             (target_id, target_id),
         )["c"]
-        duty_min = db.fetchone(
-            "SELECT COALESCE(SUM(duration_min), 0) AS s FROM duty_sessions WHERE user_id=?",
-            (target_id,),
-        )["s"]
         lines.extend([
             "",
             "👮 <b>Статистика сотрудника:</b>",
-            f"• Смена: {'🟢 На дежурстве' if active_duty else '⚪ Не на смене'}",
-            f"• Наиграно смен: <b>{format_duration_min(int(duty_min))}</b>",
             f"• Мод. действий: <b>{staff_actions}</b> | Тикетов: <b>{closed_tickets}</b>",
         ])
 

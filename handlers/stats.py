@@ -12,12 +12,11 @@ from charts import (
     render_activity_chart,
     render_economy_chart,
     render_moderation_chart,
-    render_schedule_chart,
     render_staff_kpi_chart,
 )
 from config import BOT_NAME
 from database import db
-from utils import esc, format_duration_min, is_group_chat, local_now, track_update, user_link
+from utils import esc, is_group_chat, local_now, track_update, user_link
 
 
 def graphs_menu_markup(chat_id: int = 0) -> InlineKeyboardMarkup:
@@ -32,7 +31,6 @@ def graphs_menu_markup(chat_id: int = 0) -> InlineKeyboardMarkup:
             InlineKeyboardButton("👮 KPI персонала", callback_data="grp:staff"),
         ],
         [
-            InlineKeyboardButton("📅 График смен", callback_data="grp:schedule"),
             InlineKeyboardButton("💰 Экономика фермы", callback_data="grp:economy"),
         ],
         [InlineKeyboardButton("◀️ В админ-панель", callback_data="pnl:home")],
@@ -54,10 +52,7 @@ async def send_chart_by_kind(
         caption = f"⚖️ Статистика модерации за {days} дн."
     elif kind in ("staff", "kpi", "персонал", "админы"):
         buf = render_staff_kpi_chart()
-        caption = "👮 KPI персонала (мод. действия, тикеты, часы смен)"
-    elif kind in ("schedule", "shift", "смены", "дежурства", "график"):
-        buf = render_schedule_chart()
-        caption = "📅 Тепловая карта покрытия смен"
+        caption = "👮 KPI персонала (мод. действия и тикеты)"
     elif kind in ("economy", "eco", "farm", "ферма", "экономика"):
         buf = render_economy_chart()
         caption = "💰 Экономика фермы (топ игроков)"
@@ -70,8 +65,8 @@ async def send_chart_by_kind(
 async def graph_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     track_update(update)
     if not db.is_allowed(update.effective_user.id, "stats") and db.get_rank(update.effective_user.id) < 1:
-        # Allow basic users only economy/schedule preview; full stats for staff
-        if not (context.args and context.args[0].lower() in ("economy", "farm", "schedule")):
+        # Allow basic users only economy preview; full stats for staff
+        if not (context.args and context.args[0].lower() in ("economy", "farm")):
             return await update.message.reply_text("⛔ Графики аналитики доступны персоналу.")
 
     chat_id = update.effective_chat.id if is_group_chat(update) else None
@@ -217,13 +212,9 @@ async def myreport_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         tkt = db.fetchone(
             "SELECT COUNT(*) AS c FROM tickets WHERE replied_by=? OR claimed_by=?", (uid, uid)
         )["c"]
-        duty = db.fetchone(
-            "SELECT COALESCE(SUM(duration_min), 0) AS s FROM duty_sessions WHERE user_id=?", (uid,)
-        )["s"]
         lines.extend([
             "",
             f"👮 Мод. действий: <b>{acts}</b>",
             f"📨 Тикетов: <b>{tkt}</b>",
-            f"⏱ Часов на сменах: <b>{format_duration_min(int(duty))}</b>",
         ])
     await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
