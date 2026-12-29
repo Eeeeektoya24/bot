@@ -11,12 +11,14 @@ from typing import Any
 from config import (
     ACTIONS,
     BASE_PLOTS,
+    CREATOR_RANK,
     DB_PATH,
     DEFAULT_RANK_PERMS,
     DEFAULT_WARN_ACTION,
     DEFAULT_WARN_LIMIT,
     DEFAULT_WARN_MUTE_MINUTES,
     OWNER_IDS,
+    STAFF_RANKS,
 )
 
 _LOCK = threading.RLock()
@@ -233,12 +235,20 @@ class Database:
                 """
             )
             self.conn.commit()
+        self._migrate()
         self._seed_default_permissions()
+
+    def _migrate(self) -> None:
+        with _LOCK:
+            cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(chats)").fetchall()}
+            if "rules" not in cols:
+                self.conn.execute("ALTER TABLE chats ADD COLUMN rules TEXT NOT NULL DEFAULT ''")
+            self.conn.commit()
 
     def _seed_default_permissions(self) -> None:
         with _LOCK:
             self.conn.execute("DELETE FROM permissions WHERE action='schedule'")
-            for rank in range(1, 5):
+            for rank in STAFF_RANKS:
                 allowed_set = DEFAULT_RANK_PERMS.get(rank, set())
                 for action in ACTIONS:
                     enabled = 1 if action in allowed_set else 0
@@ -403,13 +413,13 @@ class Database:
 
     def get_rank(self, user_id: int) -> int:
         if self.is_creator(user_id):
-            return 5
+            return CREATOR_RANK
         row = self.fetchone("SELECT rank FROM staff WHERE user_id=?", (user_id,))
         return int(row["rank"]) if row else 0
 
     def is_allowed(self, user_id: int, action: str) -> bool:
         rank = self.get_rank(user_id)
-        if rank == 5:
+        if rank == CREATOR_RANK:
             return True
         if rank == 0:
             return False
@@ -421,7 +431,7 @@ class Database:
 
     def list_staff_ids(self, min_rank: int = 1) -> list[int]:
         ids: set[int] = set()
-        if 5 >= min_rank:
+        if CREATOR_RANK >= min_rank:
             ids.update(self.get_creator_ids())
         for row in self.fetchall("SELECT user_id FROM staff WHERE rank>=?", (min_rank,)):
             ids.add(int(row["user_id"]))

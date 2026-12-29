@@ -243,6 +243,10 @@ async def on_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             chat_id=chat.id,
             local_dt=now_local,
         )
+        if not user.is_bot:
+            from handlers.iris import handle_iris_command
+            if await handle_iris_command(update, context):
+                return
         if user.is_bot or db.get_rank(user.id) >= 1:
             return
         text = (msg.text or msg.caption or "").strip()
@@ -265,3 +269,6 @@ async def on_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 pass
     else:
         db.touch_user(user.id, user.full_name or str(user.id), user.username, is_bot=bool(user.is_bot), local_dt=now_local)
+        if not user.is_bot:
+            from handlers.iris import handle_iris_command
+            await handle_iris_command(update, context)

@@ -1,4 +1,4 @@
-"""Configuration and constants for Vectrabot-2.0."""
+"""Configuration and constants for Vectrabot-2.0 (ranks 1-6 + Iris-style commands)."""
 
 from __future__ import annotations
 
@@ -50,8 +50,11 @@ DEFAULT_WARN_ACTION = os.getenv("WARN_ACTION", "mute")  # mute | kick | ban
 DEFAULT_WARN_MUTE_MINUTES = int(os.getenv("WARN_MUTE_MINUTES", "1440"))
 
 # ==========================
-# STAFF RANKS & PERMISSIONS
+# STAFF RANKS (1-6, Iris-style)
 # ==========================
+
+CREATOR_RANK = 6
+STAFF_RANKS = (1, 2, 3, 4, 5)
 
 RANKS: dict[int, str] = {
     0: "Участник",
@@ -59,7 +62,8 @@ RANKS: dict[int, str] = {
     2: "Старший модератор",
     3: "Младший администратор",
     4: "Старший администратор",
-    5: "Создатель",
+    5: "Заместитель создателя",
+    6: "Создатель",
 }
 
 RANK_EMOJIS: dict[int, str] = {
@@ -67,8 +71,9 @@ RANK_EMOJIS: dict[int, str] = {
     1: "🔹",
     2: "🔸",
     3: "⭐",
-    4: "🛡️",
-    5: "👑",
+    4: "🛡",
+    5: "💎",
+    6: "👑",
 }
 
 ACTIONS: dict[str, str] = {
@@ -78,10 +83,10 @@ ACTIONS: dict[str, str] = {
     "notes": "Заметки по пользователям",
     "stats": "Статистика и PNG-графики",
     "purge": "Очистка сообщений / чат-локи",
-    "automod": "Настройки автомодерации",
+    "automod": "Настройки автомодерации и правил",
     "promote": "Назначение и повышение персонала",
     "demote": "Понижение персонала",
-    "remove_staff": "Снятие с должности",
+    "remove_staff": "Снятие (разжалование) персонала",
 }
 
 DEFAULT_RANK_PERMS: dict[int, set[str]] = {
@@ -92,6 +97,7 @@ DEFAULT_RANK_PERMS: dict[int, set[str]] = {
         "purge", "automod", "promote", "demote",
     },
     4: set(ACTIONS.keys()),
+    5: set(ACTIONS.keys()),
 }
 
 # ==========================
@@ -104,7 +110,7 @@ CROPS: dict[str, dict] = {
         "emoji": "🌾",
         "seed_cost": 40,
         "sell_price": 85,
-        "grow_seconds": 180,  # 3 мин
+        "grow_seconds": 180,
         "xp": 10,
     },
     "tomato": {
@@ -112,7 +118,7 @@ CROPS: dict[str, dict] = {
         "emoji": "🍅",
         "seed_cost": 80,
         "sell_price": 175,
-        "grow_seconds": 600,  # 10 мин
+        "grow_seconds": 600,
         "xp": 22,
     },
     "watermelon": {
@@ -120,7 +126,7 @@ CROPS: dict[str, dict] = {
         "emoji": "🍉",
         "seed_cost": 200,
         "sell_price": 460,
-        "grow_seconds": 1800,  # 30 мин
+        "grow_seconds": 1800,
         "xp": 55,
     },
     "dragon": {
@@ -128,7 +134,7 @@ CROPS: dict[str, dict] = {
         "emoji": "🐉",
         "seed_cost": 500,
         "sell_price": 1250,
-        "grow_seconds": 3600,  # 60 мин
+        "grow_seconds": 3600,
         "xp": 130,
     },
 }
@@ -145,5 +151,5 @@ BASE_PLOTS = 3
 PLOT_BASE_COST = 350
 DAILY_REWARD_BASE = 250
 DAILY_STREAK_BONUS = 50
-WORK_COOLDOWN_SECONDS = 1800  # 30 мин
-WATER_BOOST_RATIO = 0.30  # полив ускоряет на 30%
+WORK_COOLDOWN_SECONDS = 1800
+WATER_BOOST_RATIO = 0.30

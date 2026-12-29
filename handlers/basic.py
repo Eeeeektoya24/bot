@@ -58,7 +58,7 @@ def build_admin_panel_markup(user_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton("📋 Последние логи", callback_data="pnl:logs"),
         ],
     ]
-    if rank == 5:
+    if rank == 6:
         rows.append([
             InlineKeyboardButton("⚙️ Права рангов", callback_data="pnl:perms"),
             InlineKeyboardButton("👑 Создатели", callback_data="pnl:creators"),
@@ -88,14 +88,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await update.message.reply_text(
         f"🚀 <b>Добро пожаловать в {esc(BOT_NAME)}!</b>\n\n"
-        "Полноценный админ-бот для управления чатами, персоналом, "
-        "автомодерацией, тикетами и визуальными PNG-графиками.\n\n"
-        f"Ваша роль: {rank_badge(rank)}\n"
+        "Полноценный админ-бот (в стиле <b>Iris</b>, ранги <b>1–6</b>) "
+        "для управления чатами, персоналом, автомодерацией, тикетами и PNG-графиками.\n\n"
+        f"Ваша роль: <b>[{rank}]</b> {rank_badge(rank)}\n"
         f"Ваш ID: <code>{user.id}</code>\n\n"
+        "• Работают обычные русские команды без <code>/</code>: <code>повысить 1</code>, <code>понизить</code>, <code>разжаловать</code>, <code>мут 2ч</code>, <code>варн</code>, <code>бан</code>, <code>кто админ</code>, <code>инфо</code>\n"
         "• /panel — интерактивная админ-панель (в ЛС)\n"
-        "• /info — досье пользователя прямо админу в ЛС с кнопками\n"
-        "• /graph — тёмные PNG-графики активности, модерации и KPI\n"
-        "• /help — полный список команд",
+        "• /help или <code>команды</code> — полный список команд",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(kb),
     )
@@ -113,49 +112,37 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 def build_help_text() -> str:
     return (
-        f"📖 <b>{esc(BOT_NAME)} — СПРАВКА ПО КОМАНДАМ</b>\n\n"
-        "<b>🛡 Модерация и досье:</b>\n"
-        "• /info [ID/@user или реплай] — полное досье админу в ЛС + кнопки действий\n"
-        "• /warn [реплай/ID] [причина] — варн (авто-наказание при лимите!)\n"
-        "• /unwarn [реплай/ID] — снять последний варн\n"
-        "• /warns [реплай/ID] — список активных варнов\n"
-        "• /mute [реплай/ID] [время: 30m/2h/1d] [причина] — мут\n"
-        "• /unmute [реплай/ID] — снять мут\n"
-        "• /ban [реплай/ID] [причина] | /unban ID\n"
-        "• /kick [реплай/ID] [причина]\n"
-        "• /purge [число] — удалить последние сообщения\n"
-        "• /pin [реплай] | /unpin | /lock | /unlock\n"
-        "• /note [реплай/ID] текст | /history [реплай/ID]\n\n"
-        "<b>👥 Персонал и права:</b>\n"
-        "• /panel — админ-панель с кнопками (в ЛС)\n"
-        "• /staff — состав и ранги\n"
-        "• /setstaff ID/@user РАНГ [титул] — назначить\n"
-        "• /promote / /demote [реплай/ID]\n"
-        "• /delstaff ID/@user — снять с должности\n"
-        "• /permissions — интерактивная сетка прав (Создатель)\n"
-        "• /setperm РАНГ ДЕЙСТВИЕ on/off | /stafflog\n\n"
-        "<b>👑 Создатели (добавление/снятие — только в ЛС бота!):</b>\n"
-        "• /creators — список всех Создателей\n"
-        "• /addcreator ID/@user — добавить Создателя (только в ЛС)\n"
-        "• /delcreator ID/@user — снять добавленного Создателя (только в ЛС)\n\n"
-        "<b>📊 Аналитика и графики (PNG):</b>\n"
-        "• /graph [activity|mods|staff|economy] [дни]\n"
-        "• /stats [дни] | /top | /chatinfo | /myreport\n\n"
-        "<b>🤖 Автомод и настройки чата:</b>\n"
-        "• /automod — кнопки включения антифлуда/ссылок/капса/слов\n"
-        "• /addword слово | /delword слово | /words\n"
-        "• /setwarnlimit N | /warnaction mute|kick|ban\n"
-        "• /setwelcome текст | /setstaffchat | /setlogchat\n"
-        "• /broadcast текст — рассылка (только Создатель)\n\n"
-        "<b>📨 Тикеты и обращения:</b>\n"
-        "• /support текст | /complaint текст | /idea текст\n"
-        "• /tickets — список открытых тикетов с кнопками\n"
-        "• /reply ID_ТИКЕТА текст — ответить пользователю\n\n"
-        "<b>🌱 Ферма и игры:</b>\n"
-        "• /farm /plant /water /harvest /sell /shop /buy /buyplot\n"
-        "• /daily /work /pay /balance /farmtop\n"
-        "• /quiz /guess /dice /slots /coinflip\n"
-        "• /id /ping"
+        f"📖 <b>{esc(BOT_NAME)} — СПРАВКА (РАНГИ 1–6, IRIS-СТИЛЬ)</b>\n\n"
+        "<b>👥 Персонал и ранги (можно без /):</b>\n"
+        "• <code>повысить [1-5] [@user]</code> / <code>назначить N</code> — повысить\n"
+        "• <code>понизить [@user]</code> — понизить на 1 ранг\n"
+        "• <code>разжаловать [@user]</code> / <code>снять</code> — снять до 0\n"
+        "• <code>кто админ</code> / <code>админы</code> / <code>кто назначил</code>\n"
+        "• <code>модер лог</code> / <code>мой модер лог</code> / <code>твой модер лог</code>\n"
+        "• <code>вызов [текст]</code> — созвать весь персонал\n"
+        "• /permissions — сетка прав 1–5 | /setperm РАНГ ДЕЙСТВИЕ on/off\n"
+        "• <b>1</b> Мл. модер • <b>2</b> Ст. модер • <b>3</b> Мл. админ • <b>4</b> Ст. админ • <b>5</b> Зам. создателя • <b>6</b> Создатель\n\n"
+        "<b>👑 Создатели (ранг 6 — ТОЛЬКО в ЛС бота!):</b>\n"
+        "• /creators | <code>создатели</code>\n"
+        "• /addcreator ID/@user | /delcreator ID/@user\n\n"
+        "<b>🛡 Модерация (без / или с /):</b>\n"
+        "• <code>варн [причина]</code> | <code>снять варн</code> | <code>сброс варнов</code> | <code>варны</code>\n"
+        "• <code>варны лимит N</code> | <code>варны действие мут|кик|бан</code>\n"
+        "• <code>мут 2 часа причина</code> | <code>размут</code> | <code>бан</code> / <code>чс</code> | <code>разбан</code> | <code>кик</code>\n"
+        "• <code>очистить [N]</code> / <code>удалить</code> | <code>закреп</code> / <code>откреп</code>\n"
+        "• <code>закрыть чат</code> / <code>открыть чат</code> | <code>неактив 7 дн</code>\n"
+        "• <code>инфо</code> (/info) — досье админу в ЛС с кнопками!\n"
+        "• <code>заметка текст</code> | <code>история</code> | <code>профиль</code> | <code>чат инфо</code> | <code>ид</code>\n\n"
+        "<b>📜 Правила и автомод:</b>\n"
+        "• <code>правила</code> | <code>+правила текст</code> | <code>-правила</code>\n"
+        "• <code>+приветствие текст</code> | <code>+слово</code> / <code>-слово</code> / <code>слова</code>\n"
+        "• <code>вкл/выкл флуд|ссылки|капс|слова|приветствие|игры</code>\n"
+        "• /automod — кнопки автомода | /broadcast текст\n\n"
+        "<b>📊 Графики (PNG), тикеты, игры:</b>\n"
+        "• /graph [activity|mods|staff|economy] | /stats | /top | /panel\n"
+        "• /support | /complaint | /idea | /tickets | /reply ID текст\n"
+        "• /farm /plant /water /harvest /sell /shop /buy /daily /work /pay\n"
+        "• /quiz /guess /dice /slots /coinflip"
     )
 
 

@@ -72,17 +72,17 @@ def format_local_dt(iso_str: str | None) -> str:
         return iso_str
 
 
-_DUR_RE = re.compile(r"^(\d+)(m|мин|h|ч|d|д|w|н)?$", re.IGNORECASE)
+_DUR_RE = re.compile(r"^(\d+)(м|m|мин|h|ч|d|д|w|н|мес)?$", re.IGNORECASE)
 
 
 def parse_duration_minutes(token: str) -> int | None:
-    """Parse durations like '30', '30m', '2h', '1d', '1w', '2ч', '3д'."""
+    """Parse durations like '30', '30m', '15м', '2h', '1d', '1w', '2ч', '3д', '1мес'."""
     m = _DUR_RE.match(token.strip())
     if not m:
         return None
     val = int(m.group(1))
     unit = (m.group(2) or "m").lower()
-    if unit in ("m", "мин"):
+    if unit in ("м", "m", "мин"):
         mins = val
     elif unit in ("h", "ч"):
         mins = val * 60
@@ -90,11 +90,42 @@ def parse_duration_minutes(token: str) -> int | None:
         mins = val * 1440
     elif unit in ("w", "н"):
         mins = val * 10080
+    elif unit == "мес":
+        mins = val * 43200
     else:
         return None
     if 1 <= mins <= 525600:
         return mins
     return None
+
+
+_RU_UNIT_MAP: dict[str, int] = {
+    "м": 1, "мин": 1, "минут": 1, "минута": 1, "минуту": 1, "минуты": 1, "m": 1, "min": 1,
+    "ч": 60, "час": 60, "часа": 60, "часов": 60, "h": 60, "hr": 60,
+    "д": 1440, "дн": 1440, "день": 1440, "дня": 1440, "дней": 1440,
+    "сутки": 1440, "суток": 1440, "сут": 1440, "d": 1440,
+    "н": 10080, "нед": 10080, "неделя": 10080, "недели": 10080, "недель": 10080, "неделю": 10080, "w": 10080,
+    "мес": 43200, "месяц": 43200, "месяца": 43200, "месяцев": 43200,
+}
+
+
+def parse_ru_period(tokens: list[str]) -> tuple[int | None, list[str]]:
+    """Parse Iris-style duration from the start of tokens (e.g. '2 часа', '30 мин', 'сутки', '1d')."""
+    if not tokens:
+        return None, []
+    first = tokens[0].lower().strip()
+    if first in _RU_UNIT_MAP:
+        return _RU_UNIT_MAP[first], tokens[1:]
+    parsed_compact = parse_duration_minutes(first)
+    if parsed_compact is not None and not first.isdigit():
+        return parsed_compact, tokens[1:]
+    if first.isdigit():
+        val = int(first)
+        if len(tokens) >= 2 and tokens[1].lower().strip() in _RU_UNIT_MAP:
+            mins = val * _RU_UNIT_MAP[tokens[1].lower().strip()]
+            return (mins if 1 <= mins <= 525600 else None), tokens[2:]
+        return (val if 1 <= val <= 525600 else None), tokens[1:]
+    return None, tokens
 
 
 def track_update(update: Update) -> None:

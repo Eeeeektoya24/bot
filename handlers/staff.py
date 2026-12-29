@@ -6,7 +6,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import ACTIONS, BOT_NAME, OWNER_IDS, RANKS
+from config import ACTIONS, BOT_NAME, CREATOR_RANK, OWNER_IDS, RANKS, STAFF_RANKS
 from database import db, utc_iso
 from utils import (
     esc,
@@ -26,17 +26,17 @@ def build_staff_list_text() -> str:
     lines = [f"🛡 <b>{esc(BOT_NAME)} — ПЕРСОНАЛ</b>", "━━━━━━━━━━━━━━━━━━━━"]
 
     for cid in creators:
-        lines.append(f"{rank_badge(5)} — {user_link(cid)} (<code>{cid}</code>)")
+        lines.append(f"<b>[{CREATOR_RANK}]</b> {rank_badge(CREATOR_RANK)} — {user_link(cid)} (<code>{cid}</code>)")
 
     staff_rows = [r for r in rows if int(r["user_id"]) not in creators]
     if not staff_rows:
-        lines.append("\n<i>Сотрудники ещё не назначены. Используйте /setstaff.</i>")
+        lines.append("\n<i>Сотрудники ещё не назначены. Напиши: повысить 1 @user или /setstaff.</i>")
     else:
         for r in staff_rows:
             uid = int(r["user_id"])
             rank = int(r["rank"])
             title_part = f" • <i>{esc(r['title'])}</i>" if r["title"] else ""
-            lines.append(f"{rank_badge(rank)} — {user_link(uid)} (<code>{uid}</code>){title_part}")
+            lines.append(f"<b>[{rank}]</b> {rank_badge(rank)} — {user_link(uid)} (<code>{uid}</code>){title_part}")
 
     return "\n".join(lines)
 
@@ -44,7 +44,7 @@ def build_staff_list_text() -> str:
 def build_creators_text() -> str:
     creators = db.get_creator_ids()
     lines = [
-        f"👑 <b>СОЗДАТЕЛИ {esc(BOT_NAME)} ({len(creators)})</b>",
+        f"👑 <b>СОЗДАТЕЛИ {esc(BOT_NAME)} — ранг {CREATOR_RANK} ({len(creators)})</b>",
         "━━━━━━━━━━━━━━━━━━━━",
     ]
     for cid in creators:
@@ -56,9 +56,9 @@ def build_creators_text() -> str:
 
 
 def build_permissions_view() -> tuple[str, InlineKeyboardMarkup]:
-    lines = [f"⚙️ <b>ПРАВА РАНГОВ {esc(BOT_NAME)}</b>", "Нажми на кнопку, чтобы переключить право:", ""]
+    lines = [f"⚙️ <b>ПРАВА РАНГОВ 1–5 ({esc(BOT_NAME)})</b>", "Нажми на кнопку, чтобы переключить право:", ""]
     rows: list[list[InlineKeyboardButton]] = []
-    for rank in range(1, 5):
+    for rank in STAFF_RANKS:
         lines.append(f"<b>{rank}. {esc(RANKS[rank])}</b>")
         enabled_list = []
         for act in ACTIONS:
@@ -69,7 +69,7 @@ def build_permissions_view() -> tuple[str, InlineKeyboardMarkup]:
 
     for act, desc in ACTIONS.items():
         btn_row = []
-        for rank in range(1, 5):
+        for rank in STAFF_RANKS:
             r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
             icon = "✅" if r and r["enabled"] else "❌"
             btn_row.append(InlineKeyboardButton(f"Р{rank}:{icon}", callback_data=f"prm:{rank}:{act}"))
@@ -119,11 +119,11 @@ async def addcreator_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
 
     db.execute(
-        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'addcreator', 0, 5, 'Добавлен в ЛС', ?)",
+        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'addcreator', 0, 6, 'Добавлен в ЛС', ?)",
         (actor, target_id, utc_iso()),
     )
     await update.message.reply_text(
-        f"👑 {user_link(target_id, target_name)} (<code>{target_id}</code>) теперь <b>Создатель</b>!",
+        f"👑 {user_link(target_id, target_name)} (<code>{target_id}</code>) теперь <b>Создатель (ранг 6)</b>!",
         parse_mode=ParseMode.HTML,
     )
     await send_log(
@@ -133,7 +133,7 @@ async def addcreator_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await try_dm(
         context,
         target_id,
-        f"👑 Тебе выдана роль <b>Создателя</b> в <b>{esc(BOT_NAME)}</b>!\nОткрой /panel для управления ботом.",
+        f"👑 Тебе выдана роль <b>Создателя (ранг 6)</b> в <b>{esc(BOT_NAME)}</b>!\nОткрой /panel для управления ботом.",
     )
 
 
@@ -160,7 +160,7 @@ async def delcreator_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return await update.message.reply_text(f"⛔ {esc(err)}")
 
     db.execute(
-        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'delcreator', 5, 0, 'Снят в ЛС', ?)",
+        "INSERT INTO staff_log(actor_id, target_id, action, old_rank, new_rank, reason, created_at) VALUES (?, ?, 'delcreator', 6, 0, 'Снят в ЛС', ?)",
         (actor, target_id, utc_iso()),
     )
     await update.message.reply_text(
@@ -183,15 +183,15 @@ async def setstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     target_id, target_name, rem = resolve_target(update, context.args or [])
     if not target_id or not rem:
         return await update.message.reply_text(
-            "Использование: <code>/setstaff ID/@user/реплай РАНГ(1-4) [титул]</code>",
+            "Использование: <code>/setstaff ID/@user/реплай РАНГ(1-5) [титул]</code>",
             parse_mode=ParseMode.HTML,
         )
     try:
         new_rank = int(rem[0])
-        if new_rank not in (1, 2, 3, 4):
+        if new_rank not in STAFF_RANKS:
             raise ValueError
     except ValueError:
-        return await update.message.reply_text("Ранг должен быть от 1 до 4. Для ранга 5 используй /addcreator в ЛС.")
+        return await update.message.reply_text("Ранг должен быть от 1 до 5. Для ранга 6 (Создатель) используй /addcreator в ЛС.")
 
     title = " ".join(rem[1:]).strip()[:40] or None
     actor_rank = db.get_rank(actor)
@@ -215,7 +215,7 @@ async def setstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
     extra = f" ({esc(title)})" if title else ""
-    text = f"✅ {user_link(target_id, target_name)} назначен(а): {rank_badge(new_rank)}{extra}"
+    text = f"✅ {user_link(target_id, target_name)} назначен(а): {rank_badge(new_rank)} (ранг {new_rank}){extra}"
     await update.message.reply_text(text, parse_mode=ParseMode.HTML)
     await send_log(
         context,
@@ -225,7 +225,7 @@ async def setstaff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await try_dm(
         context,
         target_id,
-        f"🎖 Тебе назначена должность в <b>{esc(BOT_NAME)}</b>: {rank_badge(new_rank)}{extra}\n"
+        f"🎖 Тебе назначена должность в <b>{esc(BOT_NAME)}</b>: {rank_badge(new_rank)} (ранг {new_rank}){extra}\n"
         "Открой /panel чтобы увидеть админ-панель!",
     )
 
@@ -241,8 +241,8 @@ async def promote(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     old_rank = db.get_rank(target_id)
     actor_rank = db.get_rank(actor)
     new_rank = old_rank + 1
-    if new_rank > 4 or new_rank >= actor_rank or old_rank >= actor_rank:
-        return await update.message.reply_text("⛔ Нельзя повысить этого пользователя выше допустимого ранга.")
+    if new_rank > 5 or new_rank >= actor_rank or old_rank >= actor_rank:
+        return await update.message.reply_text("⛔ Нельзя повысить этого пользователя выше допустимого ранга (макс 5, ранг 6 — /addcreator в ЛС).")
     reason = " ".join(rem).strip()
     db.execute(
         "INSERT OR REPLACE INTO staff(user_id, rank, assigned_by, assigned_at, title) VALUES (?, ?, ?, ?, (SELECT title FROM staff WHERE user_id=?))",
@@ -253,10 +253,10 @@ async def promote(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         (actor, target_id, old_rank, new_rank, reason, utc_iso()),
     )
     await update.message.reply_text(
-        f"⬆️ {user_link(target_id, target_name)} повышен(а): {rank_badge(old_rank)} → {rank_badge(new_rank)}",
+        f"⬆️ {user_link(target_id, target_name)} повышен(а): {rank_badge(old_rank)} → {rank_badge(new_rank)} (ранг {new_rank})",
         parse_mode=ParseMode.HTML,
     )
-    await try_dm(context, target_id, f"⬆️ Поздравляем! Ты повышен(а) до {rank_badge(new_rank)}.")
+    await try_dm(context, target_id, f"⬆️ Поздравляем! Ты повышен(а) до {rank_badge(new_rank)} (ранг {new_rank}).")
     await send_log(context, f"⬆️ <b>ПОВЫШЕНИЕ:</b> {user_link(actor)} → {user_link(target_id, target_name)} ({old_rank} → {new_rank}) {esc(reason)}")
 
 
@@ -318,7 +318,7 @@ async def setperm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return await update.message.reply_text("⛔ Только Создатель может менять права.")
     if len(context.args) != 3:
         return await update.message.reply_text(
-            "Использование: <code>/setperm РАНГ ДЕЙСТВИЕ on/off</code>\n"
+            "Использование: <code>/setperm РАНГ(1-5) ДЕЙСТВИЕ on/off</code>\n"
             f"Действия: <code>{', '.join(ACTIONS.keys())}</code>",
             parse_mode=ParseMode.HTML,
         )
@@ -326,10 +326,10 @@ async def setperm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rank = int(context.args[0])
         action = context.args[1].lower()
         state = context.args[2].lower()
-        if rank not in (1, 2, 3, 4) or action not in ACTIONS or state not in ("on", "off"):
+        if rank not in STAFF_RANKS or action not in ACTIONS or state not in ("on", "off"):
             raise ValueError
     except ValueError:
-        return await update.message.reply_text("Неверные параметры.")
+        return await update.message.reply_text("Неверные параметры (ранг 1–5).")
     db.execute(
         "INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)",
         (rank, action, 1 if state == "on" else 0),
