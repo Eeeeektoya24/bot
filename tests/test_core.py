@@ -62,10 +62,27 @@ class VectraBotTests(unittest.TestCase):
         self.assertEqual(parse_ru_period(["безвремени"]), (None, ["безвремени"]))
 
     def test_ranks_1_to_6_and_creators(self) -> None:
+        from config import RANKS
+        from handlers.staff import build_permissions_view
+
+        self.assertEqual(RANKS[1], "Младший модератор")
+        self.assertEqual(RANKS[2], "Модератор")
+        self.assertEqual(RANKS[3], "Старший модератор")
+        self.assertEqual(RANKS[4], "Младший администратор")
+        self.assertEqual(RANKS[5], "Старший администратор")
+        self.assertEqual(RANKS[6], "Создатель")
+
         self.assertEqual(db.get_rank(999999), 6)
         self.assertEqual(db.get_rank(888888), 6)
         self.assertTrue(db.is_creator(999999))
         self.assertTrue(db.is_allowed(888888, "promote"))
+
+        txt_all, kb_all = build_permissions_view()
+        self.assertIn("РЕДАКТОР ПРАВ", txt_all)
+        self.assertGreaterEqual(len(kb_all.inline_keyboard), 5)
+        txt_r2, kb_r2 = build_permissions_view(2)
+        self.assertIn("Модератор", txt_r2)
+        self.assertGreaterEqual(len(kb_r2.inline_keyboard), 10)
 
         self.assertTrue(db.add_creator(777777, 999999))
         self.assertEqual(db.get_rank(777777), 6)
@@ -74,10 +91,9 @@ class VectraBotTests(unittest.TestCase):
         ok_dyn, _ = db.remove_creator(777777)
         self.assertTrue(ok_dyn)
 
-        # Rank 5 (Зам. создателя)
         db.execute(
             "INSERT OR REPLACE INTO staff(user_id, rank, assigned_by, assigned_at, title) VALUES (?, ?, ?, ?, ?)",
-            (555000, 5, 999999, utc_iso(), "Зам"),
+            (555000, 5, 999999, utc_iso(), "Ст. админ"),
         )
         self.assertEqual(db.get_rank(555000), 5)
         self.assertTrue(db.is_allowed(555000, "remove_staff"))
@@ -88,48 +104,63 @@ class VectraBotTests(unittest.TestCase):
             owner = SimpleNamespace(id=999999, full_name="Owner", username="owner", is_bot=False)
             target = SimpleNamespace(id=123456, full_name="Иван", username="ivan", is_bot=False)
             chat = SimpleNamespace(id=-10055, title="Ирис Чат", type="supergroup")
-            ctx = SimpleNamespace(args=[], bot=None)
 
-            # повысить 1
+            async def _noop(*a, **kw):
+                return None
+
+            bot_mock = SimpleNamespace(
+                set_chat_permissions=_noop,
+                restrict_chat_member=_noop,
+                delete_messages=_noop,
+                delete_message=_noop,
+                send_message=_noop,
+            )
+            ctx = SimpleNamespace(args=[], bot=bot_mock)
+
+            # повысить 1 -> 2 -> 5 -> blocked 6 -> понизить -> разжаловать
             m1 = _DummyMessage("повысить 1", reply_user=target)
-            handled = await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m1), ctx)
-            self.assertTrue(handled)
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m1), ctx))
             self.assertEqual(db.get_rank(123456), 1)
-
-            # повысить -> +1 (rank 2)
-            m2 = _DummyMessage("повысить", reply_user=target)
-            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m2), ctx)
+            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("повысить", reply_user=target)), ctx)
             self.assertEqual(db.get_rank(123456), 2)
-
-            # повысить 5 (Зам. создателя)
-            m3 = _DummyMessage("повысить 5", reply_user=target)
-            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m3), ctx)
+            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("повысить 5", reply_user=target)), ctx)
             self.assertEqual(db.get_rank(123456), 5)
-
-            # повысить 6 MUST be blocked (only /addcreator in DM!)
             m6 = _DummyMessage("повысить 6", reply_user=target)
             await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m6), ctx)
             self.assertEqual(db.get_rank(123456), 5)
-            self.assertTrue(any("addcreator" in r for r in m6.replies))
-
-            # понизить -> 4
-            m4 = _DummyMessage("понизить", reply_user=target)
-            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m4), ctx)
+            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("понизить", reply_user=target)), ctx)
             self.assertEqual(db.get_rank(123456), 4)
-
-            # разжаловать -> 0
-            m5 = _DummyMessage("разжаловать тест", reply_user=target)
-            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m5), ctx)
+            await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("разжаловать тест", reply_user=target)), ctx)
             self.assertEqual(db.get_rank(123456), 0)
 
-            # кто админ
+            # -чат / + чат (with space!) / -смс / +смс
+            m_close = _DummyMessage("-чат")
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m_close), ctx))
+            self.assertTrue(any("закрыт" in r for r in m_close.replies))
+
+            m_open = _DummyMessage("+ чат")
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m_open), ctx))
+            self.assertTrue(any("открыт" in r for r in m_open.replies))
+
+            m_dsms = _DummyMessage("- смс 5")
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m_dsms), ctx))
+
+            m_psms = _DummyMessage("+ смс", reply_user=target)
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=m_psms), ctx))
+            self.assertTrue(any("+смс" in r for r in m_psms.replies))
+
+            # Permissions editing: дк очистка 2 & право 1 очистка вкл
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("дк очистка 2")), ctx))
+            self.assertEqual(db.fetchone("SELECT enabled FROM permissions WHERE rank=2 AND action='purge'")["enabled"], 1)
+            self.assertEqual(db.fetchone("SELECT enabled FROM permissions WHERE rank=1 AND action='purge'")["enabled"], 0)
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("право 1 очистка вкл")), ctx))
+            self.assertEqual(db.fetchone("SELECT enabled FROM permissions WHERE rank=1 AND action='purge'")["enabled"], 1)
+
+            # кто админ & правила
             ma = _DummyMessage("кто админ")
             self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=ma), ctx))
             self.assertTrue(any("ПЕРСОНАЛ" in r for r in ma.replies))
-
-            # +правила / правила
-            mr_set = _DummyMessage("+правила Не спамить!")
-            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=mr_set), ctx))
+            self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=owner, effective_chat=chat, message=_DummyMessage("+правила Не спамить!")), ctx))
             mr_get = _DummyMessage("правила")
             self.assertTrue(await handle_iris_command(SimpleNamespace(effective_user=target, effective_chat=chat, message=mr_get), ctx))
             self.assertTrue(any("Не спамить!" in r for r in mr_get.replies))

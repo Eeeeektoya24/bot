@@ -169,19 +169,39 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return await _safe_edit(query, text, markup)
 
     # ------------------
-    # Permissions Grid (Creators)
+    # Permissions Editor (Creators, ranks 1-5)
     # ------------------
     if data.startswith("prm:"):
         if data == "prm:noop":
             return await query.answer()
         if not db.is_creator(uid):
             return await query.answer("⛔ Только Создатель.", show_alert=True)
-        _, rank_s, act = data.split(":", 2)
-        rank = int(rank_s)
-        cur = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
-        new_val = 0 if (cur and cur["enabled"]) else 1
-        db.execute("INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)", (rank, act, new_val))
-        await query.answer(f"Ранг {rank} / {act}: {'✅ Вкл' if new_val else '❌ Выкл'}")
+        parts = data.split(":")
+        sub = parts[1]
+        if sub == "rank":
+            rank = int(parts[2])
+            await query.answer()
+            text, markup = build_permissions_view(rank)
+            return await _safe_edit(query, text, markup)
+        if sub == "tgl":
+            rank = int(parts[2])
+            act = parts[3]
+            cur = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
+            new_val = 0 if (cur and cur["enabled"]) else 1
+            db.execute("INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)", (rank, act, new_val))
+            await query.answer(f"Ранг {rank} / {act}: {'✅ Вкл' if new_val else '❌ Выкл'}")
+            text, markup = build_permissions_view(rank)
+            return await _safe_edit(query, text, markup)
+        if sub == "all":
+            rank = int(parts[2])
+            val = int(parts[3])
+            from config import ACTIONS
+            for act in ACTIONS:
+                db.execute("INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)", (rank, act, val))
+            await query.answer("✅ Все права включены" if val else "❌ Все права сняты")
+            text, markup = build_permissions_view(rank)
+            return await _safe_edit(query, text, markup)
+        await query.answer()
         text, markup = build_permissions_view()
         return await _safe_edit(query, text, markup)
 

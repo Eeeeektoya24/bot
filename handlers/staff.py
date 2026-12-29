@@ -55,28 +55,52 @@ def build_creators_text() -> str:
     return "\n".join(lines)
 
 
-def build_permissions_view() -> tuple[str, InlineKeyboardMarkup]:
-    lines = [f"⚙️ <b>ПРАВА РАНГОВ 1–5 ({esc(BOT_NAME)})</b>", "Нажми на кнопку, чтобы переключить право:", ""]
-    rows: list[list[InlineKeyboardButton]] = []
-    for rank in STAFF_RANKS:
-        lines.append(f"<b>{rank}. {esc(RANKS[rank])}</b>")
-        enabled_list = []
-        for act in ACTIONS:
-            r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
-            if r and r["enabled"]:
-                enabled_list.append(act)
-        lines.append("  " + (", ".join(f"<code>{a}</code>" for a in enabled_list) if enabled_list else "<i>нет прав</i>"))
-
-    for act, desc in ACTIONS.items():
-        btn_row = []
+def build_permissions_view(selected_rank: int | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    if selected_rank not in STAFF_RANKS:
+        lines = [
+            f"⚙️ <b>РЕДАКТОР ПРАВ МОДЕРОВ И АДМИНОВ ({esc(BOT_NAME)})</b>",
+            "Выбери ранг (1–5), чтобы настроить его права:\n",
+        ]
+        rows: list[list[InlineKeyboardButton]] = []
         for rank in STAFF_RANKS:
-            r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
-            icon = "✅" if r and r["enabled"] else "❌"
-            btn_row.append(InlineKeyboardButton(f"Р{rank}:{icon}", callback_data=f"prm:{rank}:{act}"))
-        rows.append([InlineKeyboardButton(f"• {act} — {desc[:28]}", callback_data="prm:noop")])
-        rows.append(btn_row)
+            enabled = []
+            for act in ACTIONS:
+                r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (rank, act))
+                if r and r["enabled"]:
+                    enabled.append(act)
+            lines.append(
+                f"<b>[{rank}]</b> {rank_badge(rank)}: <b>{len(enabled)}/{len(ACTIONS)}</b> прав"
+            )
+            rows.append([
+                InlineKeyboardButton(
+                    f"[{rank}] {RANKS[rank]} ({len(enabled)}/{len(ACTIONS)})",
+                    callback_data=f"prm:rank:{rank}",
+                )
+            ])
+        lines.append("\n<i>Быстро текстом:</i> <code>дк очистка 3</code> | <code>право 2 автомод вкл</code>")
+        rows.append([InlineKeyboardButton("◀️ В админ-панель", callback_data="pnl:home")])
+        return "\n".join(lines), InlineKeyboardMarkup(rows)
 
-    rows.append([InlineKeyboardButton("◀️ В админ-панель", callback_data="pnl:home")])
+    lines = [
+        f"⚙️ <b>ПРАВА РАНГА [{selected_rank}] {rank_badge(selected_rank)}</b>",
+        "Нажимай на кнопки, чтобы включить или выключить право:",
+    ]
+    rows = []
+    for act, desc in ACTIONS.items():
+        r = db.fetchone("SELECT enabled FROM permissions WHERE rank=? AND action=?", (selected_rank, act))
+        on = bool(r and r["enabled"])
+        icon = "✅" if on else "❌"
+        rows.append([
+            InlineKeyboardButton(
+                f"{icon} {desc}",
+                callback_data=f"prm:tgl:{selected_rank}:{act}",
+            )
+        ])
+    rows.append([
+        InlineKeyboardButton("✅ Включить все", callback_data=f"prm:all:{selected_rank}:1"),
+        InlineKeyboardButton("❌ Снять все", callback_data=f"prm:all:{selected_rank}:0"),
+    ])
+    rows.append([InlineKeyboardButton("◀️ К списку рангов", callback_data="pnl:perms")])
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 

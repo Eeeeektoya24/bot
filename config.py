@@ -59,10 +59,10 @@ STAFF_RANKS = (1, 2, 3, 4, 5)
 RANKS: dict[int, str] = {
     0: "Участник",
     1: "Младший модератор",
-    2: "Старший модератор",
-    3: "Младший администратор",
-    4: "Старший администратор",
-    5: "Заместитель создателя",
+    2: "Модератор",
+    3: "Старший модератор",
+    4: "Младший администратор",
+    5: "Старший администратор",
     6: "Создатель",
 }
 
@@ -70,9 +70,9 @@ RANK_EMOJIS: dict[int, str] = {
     0: "👤",
     1: "🔹",
     2: "🔸",
-    3: "⭐",
-    4: "🛡",
-    5: "💎",
+    3: "🔰",
+    4: "⭐",
+    5: "🛡",
     6: "👑",
 }
 
@@ -82,21 +82,31 @@ ACTIONS: dict[str, str] = {
     "tickets": "Тикеты (поддержка/жалобы/идеи)",
     "notes": "Заметки по пользователям",
     "stats": "Статистика и PNG-графики",
-    "purge": "Очистка сообщений / чат-локи",
-    "automod": "Настройки автомодерации и правил",
-    "promote": "Назначение и повышение персонала",
+    "purge": "Чистка смс и -чат/+чат",
+    "automod": "Автомодерация и правила",
+    "promote": "Повышение персонала",
     "demote": "Понижение персонала",
-    "remove_staff": "Снятие (разжалование) персонала",
+    "remove_staff": "Разжалование персонала",
+}
+
+ACTION_ALIASES: dict[str, str] = {
+    "punish": "punish", "наказания": "punish", "варн": "punish", "мут": "punish", "бан": "punish", "кик": "punish",
+    "info": "info", "инфо": "info", "инфа": "info", "досье": "info",
+    "tickets": "tickets", "тикеты": "tickets", "тикет": "tickets", "поддержка": "tickets",
+    "notes": "notes", "заметки": "notes", "заметка": "notes",
+    "stats": "stats", "стата": "stats", "статистика": "stats", "графики": "stats",
+    "purge": "purge", "очистка": "purge", "чистка": "purge", "смс": "purge", "чат": "purge", "пург": "purge",
+    "automod": "automod", "автомод": "automod", "правила": "automod",
+    "promote": "promote", "повысить": "promote", "повышение": "promote", "назначить": "promote",
+    "demote": "demote", "понизить": "demote", "понижение": "demote",
+    "remove_staff": "remove_staff", "снять": "remove_staff", "разжаловать": "remove_staff", "снятие": "remove_staff",
 }
 
 DEFAULT_RANK_PERMS: dict[int, set[str]] = {
-    1: {"punish", "info", "tickets", "notes", "stats"},
-    2: {"punish", "info", "tickets", "notes", "stats", "purge"},
-    3: {
-        "punish", "info", "tickets", "notes", "stats",
-        "purge", "automod", "promote", "demote",
-    },
-    4: set(ACTIONS.keys()),
+    1: {"punish", "info", "tickets", "notes"},
+    2: {"punish", "info", "tickets", "notes", "stats"},
+    3: {"punish", "info", "tickets", "notes", "stats", "purge"},
+    4: {"punish", "info", "tickets", "notes", "stats", "purge", "automod", "promote", "demote"},
     5: set(ACTIONS.keys()),
 }
 

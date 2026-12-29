@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from config import BOT_NAME, CREATOR_RANK, RANKS, STAFF_RANKS
+from config import ACTION_ALIASES, ACTIONS, BOT_NAME, CREATOR_RANK, RANKS, STAFF_RANKS
 from database import db, utc_iso
 from handlers.moderation import apply_warn, build_history_text
-from handlers.staff import build_creators_text, build_staff_list_text
+from handlers.staff import build_creators_text, build_permissions_view, build_staff_list_text
 from utils import (
     build_info_card,
     build_info_markup,
@@ -58,13 +59,11 @@ def _parse_mute_args(update: Update, tokens: list[str]) -> tuple[int | None, str
     if not tokens:
         return None, "", 30, ""
 
-    # Case 1: target first ('мут @user 2 часа спам')
     tid, tname, rem = resolve_target(update, tokens)
     if tid:
         mins, rest = parse_ru_period(rem)
         return tid, tname, (mins or 30), " ".join(rest).strip() or "Нарушение правил"
 
-    # Case 2: duration first ('мут 2 часа @user спам')
     mins, rem = parse_ru_period(tokens)
     if mins is not None and rem:
         tid, tname, rest = resolve_target(update, rem)
@@ -130,8 +129,9 @@ async def handle_iris_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not raw or raw.startswith("/"):
         return False
 
-    # Normalize optional leading '!' or '.'
+    # Normalize optional leading '!' / '.' and spaces after '+' / '-' (e.g. '+ чат' -> '+чат', '- смс' -> '-смс')
     cleaned = raw.lstrip("!.").strip() if raw[0] in ("!", ".") else raw
+    cleaned = re.sub(r"^([+-])\s+", r"\1", cleaned)
     if not cleaned:
         return False
 
@@ -502,8 +502,37 @@ async def handle_iris_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return True
 
     # -------------------------
-    # 4. CHAT MANAGEMENT
+    # 4. CHAT MANAGEMENT (-чат, +чат, -смс, +смс)
     # -------------------------
+    if cmd == "+смс":
+        tid, tname, _ = _parse_user_and_rest(update, args)
+        if tid:
+            if not db.is_allowed(actor, "punish"):
+                await msg.reply_text("⛔ Нет права снимать мут.")
+                return True
+            if not chat_id:
+                await msg.reply_text("Работает в группах.")
+                return True
+            try:
+                await context.bot.restrict_chat_member(chat_id, tid, full_permissions())
+                db.log_mod_action(chat_id, tid, actor, "unmute", reason="+смс", local_dt=local_now())
+                await msg.reply_text(f"✅ {user_link(tid, tname)} снова может писать (+смс).", parse_mode=ParseMode.HTML)
+            except Exception as exc:
+                await msg.reply_text(f"⚠️ Ошибка: <code>{esc(exc)}</code>", parse_mode=ParseMode.HTML)
+            return True
+        if not db.is_allowed(actor, "purge"):
+            await msg.reply_text("⛔ Нет права управлять чатом.")
+            return True
+        if not chat_id:
+            await msg.reply_text("Работает в группах.")
+            return True
+        try:
+            await context.bot.set_chat_permissions(chat_id, full_permissions())
+            await msg.reply_text("✅ Отправка сообщений в чате разрешена (+смс)!")
+        except Exception as exc:
+            await msg.reply_text(f"⚠️ Ошибка: <code>{esc(exc)}</code>", parse_mode=ParseMode.HTML)
+        return True
+
     if cmd in ("очистить", "пург", "удалить", "-смс"):
         if not db.is_allowed(actor, "purge"):
             await msg.reply_text("⛔ Нет права удалять сообщения.")
@@ -564,32 +593,86 @@ async def handle_iris_command(update: Update, context: ContextTypes.DEFAULT_TYPE
             await msg.reply_text(f"⚠️ Ошибка: <code>{esc(exc)}</code>", parse_mode=ParseMode.HTML)
         return True
 
-    if low in ("закрыть чат", "мут чат", "лок"):
+    if low in ("-чат", "закрыть чат", "мут чат", "лок"):
         if not db.is_allowed(actor, "purge"):
-            await msg.reply_text("⛔ Нет права.")
+            await msg.reply_text("⛔ Нет права закрывать чат.")
             return True
         if not chat_id:
             await msg.reply_text("Работает в группах.")
             return True
         try:
             await context.bot.set_chat_permissions(chat_id, muted_permissions())
-            await msg.reply_text("🔒 Чат закрыт для участников.")
+            await msg.reply_text("🔒 Чат закрыт для участников (-чат).")
         except Exception as exc:
             await msg.reply_text(f"⚠️ Ошибка: <code>{esc(exc)}</code>", parse_mode=ParseMode.HTML)
         return True
 
-    if low in ("открыть чат", "анлок", "размут чат"):
+    if low in ("+чат", "открыть чат", "анлок", "размут чат"):
         if not db.is_allowed(actor, "purge"):
-            await msg.reply_text("⛔ Нет права.")
+            await msg.reply_text("⛔ Нет права открывать чат.")
             return True
         if not chat_id:
             await msg.reply_text("Работает в группах.")
             return True
         try:
             await context.bot.set_chat_permissions(chat_id, full_permissions())
-            await msg.reply_text("🔓 Чат открыт!")
+            await msg.reply_text("🔓 Чат открыт (+чат)!")
         except Exception as exc:
             await msg.reply_text(f"⚠️ Ошибка: <code>{esc(exc)}</code>", parse_mode=ParseMode.HTML)
+        return True
+
+    # Permissions editing (Iris-style: права / дк / доступ / право)
+    if low in ("права", "дк", "доступ", "настройка прав", "права модеров", "права админов"):
+        if not db.is_creator(actor):
+            await msg.reply_text("⛔ Редактировать права модеров и админов может только Создатель (ранг 6).")
+            return True
+        text, markup = build_permissions_view()
+        await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    if cmd in ("дк", "доступ") and len(args) >= 2:
+        if not db.is_creator(actor):
+            await msg.reply_text("⛔ Только Создатель (ранг 6).")
+            return True
+        act_raw = args[0].lower()
+        rank_raw = args[1]
+        act = ACTION_ALIASES.get(act_raw)
+        if not act or not rank_raw.isdigit() or not 1 <= int(rank_raw) <= 6:
+            await msg.reply_text(
+                "Использование: <code>дк ДЕЙСТВИЕ РАНГ</code> (например: <code>дк очистка 3</code> или <code>дк автомод 4</code>)\n"
+                f"Действия: <code>{', '.join(ACTIONS.keys())}</code>\n"
+                "(Ранг 6 = только Создатели.)",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        min_rank = int(rank_raw)
+        for r in STAFF_RANKS:
+            db.execute("INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)", (r, act, 1 if r >= min_rank else 0))
+        if min_rank == 6:
+            await msg.reply_text(f"✅ Право <code>{act}</code> теперь доступно <b>только Создателям (ранг 6)</b>.", parse_mode=ParseMode.HTML)
+        else:
+            await msg.reply_text(f"✅ Право <code>{act}</code> теперь доступно с ранга <b>{min_rank} ({RANKS[min_rank]})</b>.", parse_mode=ParseMode.HTML)
+        return True
+
+    if cmd == "право" and len(args) >= 3:
+        if not db.is_creator(actor):
+            await msg.reply_text("⛔ Только Создатель (ранг 6).")
+            return True
+        if not args[0].isdigit() or int(args[0]) not in STAFF_RANKS:
+            await msg.reply_text("Ранг должен быть от 1 до 5: <code>право 2 очистка вкл</code>", parse_mode=ParseMode.HTML)
+            return True
+        rank = int(args[0])
+        act = ACTION_ALIASES.get(args[1].lower())
+        state_raw = args[2].lower()
+        if not act or state_raw not in ("вкл", "выкл", "on", "off", "+", "-"):
+            await msg.reply_text("Пример: <code>право 2 очистка вкл</code> или <code>право 3 автомод выкл</code>", parse_mode=ParseMode.HTML)
+            return True
+        val = 1 if state_raw in ("вкл", "on", "+") else 0
+        db.execute("INSERT OR REPLACE INTO permissions(rank, action, enabled) VALUES (?, ?, ?)", (rank, act, val))
+        await msg.reply_text(
+            f"✅ Право <code>{act}</code> для <b>[{rank}] {RANKS[rank]}</b>: <b>{'ВКЛ' if val else 'ВЫКЛ'}</b>",
+            parse_mode=ParseMode.HTML,
+        )
         return True
 
     if cmd in ("вызов", "созыв", "сбор"):
